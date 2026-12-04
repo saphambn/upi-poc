@@ -1,0 +1,20 @@
+scenario: T4
+runId: T4-L1-single-writer-1500tps
+mode: single-writer
+tpsPerAgent: 500
+rampSeconds: 60
+durationSeconds: 600
+banks:
+  distribution: zipf
+  zipfS: 1.1
+  hotBank: BANK05
+  hotShare: 0.40
+crossHomeRatio: 0.70
+duplicateRetryRatio: 0.05
+duplicateDelayMs: 200
+amountMinor:
+  min: 10000
+  max: 5000000
+requestTimeoutMs: 6000
+maxInFlight: 2000
+pspId: PSP01

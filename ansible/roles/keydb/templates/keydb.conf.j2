@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+# {{ inventory_hostname }}: node mesh active-replica của site {{ site }}
+bind {{ overlay_ip }} 127.0.0.1
+port {{ ports.keydb }}
+protected-mode yes
+dir /data
+
+active-replica yes
+multi-master yes
+{% for h in groups['data'] if hostvars[h].site != site %}
+replicaof {{ hostvars[h].overlay_ip }} {{ ports.keydb }}
+{% endfor %}
+
+server-threads {{ keydb_server_threads }}
+maxmemory {{ keydb_maxmemory }}
+maxmemory-policy noeviction
+appendonly yes
+appendfsync {{ keydb_appendfsync }}
+repl-backlog-size 1gb
+repl-timeout 60
+repl-diskless-sync yes
+client-output-buffer-limit replica 1gb 512mb 60
+client-output-buffer-limit normal 256mb 128mb 60
+latency-monitor-threshold 10
+
+requirepass {{ poc_secrets.keydb_password }}
+masterauth {{ poc_secrets.keydb_password }}

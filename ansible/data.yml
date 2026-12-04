@@ -1,0 +1,27 @@
+# Tầng dữ liệu trên 3 VM data: KeyDB mesh, ZooKeeper ensemble, Kafka + MM2, Cassandra 3 DC.
+- name: Secrets (sinh trên data-sg, chép sang mọi VM)
+  hosts: sjc_poc
+  tags: [always]
+  roles: [secrets]
+
+- name: KeyDB, ZooKeeper, Kafka
+  hosts: data
+  roles:
+    - { role: keydb, tags: [keydb] }
+    - { role: zookeeper, tags: [zookeeper] }
+    - { role: kafka, tags: [kafka] }
+
+- name: Cassandra (từng node một để bootstrap tuần tự)
+  hosts: data
+  serial: 1
+  tags: [cassandra]
+  roles: [cassandra]
+
+- name: Cassandra schema
+  hosts: "{{ groups['data'] | first }}"
+  tags: [cassandra]
+  tasks:
+    - name: Schema
+      ansible.builtin.include_role:
+        name: cassandra
+        tasks_from: schema

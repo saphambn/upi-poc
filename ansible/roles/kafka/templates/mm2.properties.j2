@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+# MirrorMaker 2 tại site {{ site }}: chỉ chạy các luồng có đích là {{ site }} (--clusters {{ site }})
+clusters = {{ sites | join(', ') }}
+{% for h in groups['data'] %}
+{{ hostvars[h].site }}.bootstrap.servers = {{ hostvars[h].overlay_ip }}:{{ ports.kafka }}
+{% endfor %}
+
+{% for src in sites if src != site %}
+{{ src }}->{{ site }}.enabled = true
+{{ src }}->{{ site }}.topics = {{ mm2_topics_to[site] | map('regex_replace', '\\.', '\\\\.') | join('|') }}
+{% endfor %}
+
+# Cluster 1 broker: mọi topic nội bộ RF=1
+replication.factor = 1
+checkpoints.topic.replication.factor = 1
+heartbeats.topic.replication.factor = 1
+offset-syncs.topic.replication.factor = 1
+offset.storage.replication.factor = 1
+status.storage.replication.factor = 1
+config.storage.replication.factor = 1
+
+sync.topic.acls.enabled = false
+sync.topic.configs.enabled = true
+refresh.topics.interval.seconds = 30
+emit.heartbeats.interval.seconds = 1
+tasks.max = 4
+# Đo lag: không gom batch lâu
+producer.override.linger.ms = 0
+producer.linger.ms = 0

@@ -1,0 +1,4 @@
+bin/
+runs/
+deploy/compose/.env
+*.ndjson.gz

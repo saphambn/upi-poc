@@ -1,0 +1,104 @@
+# ---- Topology ----
+sites: [sg, han, hl]
+site_index: { sg: 1, han: 2, hl: 3 }
+overlay_cidr:
+  sg: 10.99.1.0/24
+  han: 10.99.2.0/24
+  hl: 10.99.3.0/24
+
+# IP underlay (mạng nội bộ SJC) mà WireGuard dùng làm endpoint.
+# Mặc định trùng IP quản trị; đổi nếu SJC có mạng data riêng.
+underlay_ip: "{{ ansible_host }}"
+
+# ---- WireGuard ----
+# Interface hướng tới site R trên mọi VM có tên wg-<R>, listen port = base + site_index[R].
+wg_port_base: 51820
+wg_mtu: 1420
+
+# ---- Hồ sơ độ trễ (RTT mục tiêu giữa hai site, ms). netem đặt mỗi chiều = RTT/2. ----
+# Khóa cặp site theo thứ tự site_index: sg-han, sg-hl, han-hl.
+latency_profiles:
+  L0: {}                      # không netem (RTT nền của SJC, < 1 ms)
+  L1:                         # giống UPI
+    rtt_ms: { sg-han: 25, sg-hl: 30, han-hl: 20 }
+    jitter_ms: 0
+    loss_pct: 0
+  L2:                         # cận trên của dải UPI: cả 3 cặp 40 ms
+    rtt_ms: { sg-han: 40, sg-hl: 40, han-hl: 40 }
+    jitter_ms: 0
+    loss_pct: 0
+  L3:                         # suy giảm: L1 + jitter + mất gói (spike 100 ms chạy bằng playbook latency_spike.yml)
+    rtt_ms: { sg-han: 25, sg-hl: 30, han-hl: 20 }
+    jitter_ms: 5
+    loss_pct: 0.5
+
+# Số gói netem được giữ trong hàng đợi trễ. Mặc định kernel là 1000, quá nhỏ ở tải cao.
+netem_limit: 100000
+
+# ---- Image (đã kiểm tra tồn tại trên registry 2026-12-04) ----
+images:
+  keydb: eqalpha/keydb:x86_64_v6.3.4
+  kafka: apache/kafka:4.4.0
+  cassandra: cassandra:5.0.6
+  zookeeper: zookeeper:3.9.4
+  haproxy: haproxy:3.2
+  envoy: envoyproxy/envoy:v1.36-latest
+  prometheus: prom/prometheus:v3.7.3
+  grafana: grafana/grafana:12.2.0
+  node_exporter: prom/node-exporter:v1.9.1
+  blackbox_exporter: prom/blackbox-exporter:v0.27.0
+  redis_exporter: oliver006/redis_exporter:v1.77.0
+  kafka_exporter: danielqsj/kafka-exporter:v1.9.0
+  postgres: postgres:17-alpine
+  # Build app (upi-poc-sim): stage build Go và image chạy
+  go_builder: golang:1.26-alpine
+  app_runtime: alpine:3.21
+
+# ---- Port ----
+ports:
+  keydb: 6379
+  zk_client: 2181
+  zk_peer: 2888
+  zk_election: 3888
+  zk_metrics: 7070       # 7000 là storage port của Cassandra
+  kafka: 9092
+  kafka_controller: 9093
+  cassandra_cql: 9042
+  haproxy_client: 8080
+  haproxy_internal: 9443
+  haproxy_stats: 8404
+  envoy: 10000
+  envoy_admin: 9901
+  pu: 8090            # app mặc định :8080 (trùng HAProxy) nên đặt HTTP_ADDR=:8090
+  bank_sim: 8081
+  lag_probe: 8083
+  urcs: 8084
+  loadgen: 8085
+  postgres: 5432
+  node_exporter: 9100
+  blackbox_exporter: 9115
+  redis_exporter: 9121
+  kafka_exporter: 9308
+  prometheus: 9090
+  grafana: 3000
+
+# Ngân hàng -> home DC (Envoy route, theo kế hoạch)
+home_dc_map:
+  BANK01: sg
+  BANK02: sg
+  BANK03: sg
+  BANK04: sg
+  BANK05: han
+  BANK06: han
+  BANK07: han
+  BANK08: han
+  BANK09: hl
+  BANK10: hl
+  BANK11: hl
+  BANK12: hl
+
+# home: chuyển request về home DC (single-writer); local: xử lý tại site nhận (multi-writer)
+envoy_routing_mode: home
+
+# VM chạy urcs-sim, CSDL URCS và công cụ ctl (verifier, điều phối test)
+upi_control_host: app-sg

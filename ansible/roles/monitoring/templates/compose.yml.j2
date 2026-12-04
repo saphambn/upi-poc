@@ -1,0 +1,81 @@
+# {{ ansible_managed }}
+services:
+  node-exporter:
+    image: {{ images.node_exporter }}
+    container_name: node-exporter
+    network_mode: host
+    pid: host
+    restart: unless-stopped
+    command: ["--path.rootfs=/host", "--web.listen-address={{ underlay_ip }}:{{ ports.node_exporter }}"]
+    volumes:
+      - /:/host:ro,rslave
+{% if vm_role == 'data' %}
+
+  redis-exporter:
+    image: {{ images.redis_exporter }}
+    container_name: redis-exporter
+    network_mode: host
+    restart: unless-stopped
+    env_file: [{{ mon_dir }}/redis_exporter.env]
+    environment:
+      REDIS_ADDR: "redis://{{ overlay_ip }}:{{ ports.keydb }}"
+      REDIS_EXPORTER_WEB_LISTEN_ADDRESS: "{{ underlay_ip }}:{{ ports.redis_exporter }}"
+
+  kafka-exporter:
+    image: {{ images.kafka_exporter }}
+    container_name: kafka-exporter
+    network_mode: host
+    restart: unless-stopped
+    command: ["--kafka.server={{ overlay_ip }}:{{ ports.kafka }}", "--web.listen-address={{ underlay_ip }}:{{ ports.kafka_exporter }}"]
+{% endif %}
+{% if vm_role == 'app' %}
+
+  blackbox-exporter:
+    image: {{ images.blackbox_exporter }}
+    container_name: blackbox-exporter
+    network_mode: host
+    restart: unless-stopped
+    cap_add: [NET_RAW]
+    command: ["--config.file=/etc/blackbox/blackbox.yml", "--web.listen-address={{ underlay_ip }}:{{ ports.blackbox_exporter }}"]
+    volumes:
+      - {{ mon_dir }}/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+{% endif %}
+{% if inventory_hostname == mon_central_host %}
+
+  prometheus:
+    image: {{ images.prometheus }}
+    container_name: prometheus
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time={{ prometheus_retention }}
+      - --web.listen-address={{ underlay_ip }}:{{ ports.prometheus }}
+      - --web.enable-lifecycle
+    volumes:
+      - {{ mon_dir }}/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - {{ prometheus_data_dir }}:/prometheus
+    mem_limit: 4g
+
+  grafana:
+    image: {{ images.grafana }}
+    container_name: grafana
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_ADDR: "{{ underlay_ip }}"
+      GF_SERVER_HTTP_PORT: "{{ ports.grafana }}"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/poc/grafana_admin_password
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - {{ grafana_data_dir }}:/var/lib/grafana
+      - {{ mon_dir }}/grafana_admin_password:/run/poc/grafana_admin_password:ro
+      - {{ mon_dir }}/grafana-datasources.yml:/etc/grafana/provisioning/datasources/poc.yml:ro
+      - {{ mon_dir }}/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/poc.yml:ro
+      - {{ mon_dir }}/dashboards:/var/lib/grafana-dashboards:ro
+    mem_limit: 1g
+{% endif %}

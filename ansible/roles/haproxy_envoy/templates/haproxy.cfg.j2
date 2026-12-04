@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# {{ inventory_hostname }} (dc-{{ site }})
+global
+    log stdout format raw local0 info
+    maxconn 20000
+
+defaults
+    mode http
+    log global
+    option httplog
+    option http-keep-alive
+    timeout connect 2s
+    timeout client 30s
+    timeout server 30s
+    timeout http-request 10s
+
+# Client (loadgen) -> Envoy cục bộ; gắn site nhận request
+frontend fe_client
+    bind {{ underlay_ip }}:{{ ports.haproxy_client }}
+    bind {{ overlay_ip }}:{{ ports.haproxy_client }}
+    http-request del-header x-forwarded-dc
+    http-request set-header x-ingress-dc dc-{{ site }}
+    default_backend be_envoy
+
+# Request do Envoy site khác chuyển về home DC (qua overlay) -> PU cục bộ, không qua Envoy (không chuyển tiếp lần nữa)
+frontend fe_internal
+    bind {{ overlay_ip }}:{{ ports.haproxy_internal }}
+    http-request deny deny_status 400 unless { req.hdr(x-forwarded-dc) -m found }
+    http-request deny deny_status 404 unless { path_beg /internal/ }
+    default_backend be_pu
+
+backend be_envoy
+    server envoy 127.0.0.1:{{ ports.envoy }}
+
+backend be_pu
+    option httpchk GET /actuator/health
+    http-check expect status 200
+    default-server inter 1s fall 3 rise 2
+    server pu 127.0.0.1:{{ ports.pu }} check
+
+frontend fe_stats
+    bind {{ underlay_ip }}:{{ ports.haproxy_stats }}
+    http-request use-service prometheus-exporter if { path /metrics }
+    stats enable
+    stats uri /stats
+    stats refresh 5s

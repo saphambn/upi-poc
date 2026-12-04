@@ -1,0 +1,25 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: pu-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['pu-sg:8080', 'pu-han:8080', 'pu-hl:8080']
+  - job_name: lag-probe
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['lag-probe-sg:8083', 'lag-probe-han:8083', 'lag-probe-hl:8083']
+  - job_name: loadgen-agent
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['loadgen-sg:8085', 'loadgen-han:8085', 'loadgen-hl:8085']
+  - job_name: bank-sim
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['bank-sim-sg:8081', 'bank-sim-han:8081', 'bank-sim-hl:8081']
+  - job_name: urcs-sim
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['urcs-sim:8084']

@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+apiVersion: 1
+providers:
+  - name: upi-poc
+    folder: "{{ grafana_dashboards_folder }}"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true          # sửa trên UI được, nhưng lần provisioning sau sẽ ghi đè bằng file
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana-dashboards

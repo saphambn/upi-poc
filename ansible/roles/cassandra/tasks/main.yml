@@ -1,0 +1,31 @@
+- name: Cassandra directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ cassandra_dir }}", owner: root }
+    - { path: "{{ cassandra_data_dir }}", owner: "999" }
+
+- name: Cassandra compose and schema
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ cassandra_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [compose.yml, schema.cql]
+
+- name: Start Cassandra
+  community.docker.docker_compose_v2:
+    project_src: "{{ cassandra_dir }}"
+    pull: missing
+
+# Play chạy serial: 1, nên chờ node này UN trước khi node sau bootstrap
+- name: Wait until this node is Up/Normal
+  ansible.builtin.shell: docker exec cassandra nodetool status 2>/dev/null | grep -E '^UN\s+{{ overlay_ip | regex_escape }}\s'
+  register: cass_un
+  until: cass_un.rc == 0
+  retries: 60
+  delay: 10
+  changed_when: false
+

@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+modules:
+  icmp:
+    prober: icmp
+    timeout: 3s
+    icmp: { preferred_ip_protocol: ip4 }
+  tcp_connect:
+    prober: tcp
+    timeout: 3s
+    tcp: { preferred_ip_protocol: ip4 }

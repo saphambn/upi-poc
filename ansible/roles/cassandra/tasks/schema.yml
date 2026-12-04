@@ -1,0 +1,11 @@
+- name: All three DCs Up/Normal
+  ansible.builtin.shell: docker exec cassandra nodetool status | grep -cE '^UN\s'
+  register: cass_un_count
+  until: cass_un_count.stdout | int == groups['data'] | length
+  retries: 30
+  delay: 10
+  changed_when: false
+
+- name: Apply schema (keyspace upi_poc, RF 1 mỗi DC)
+  ansible.builtin.command: docker exec cassandra cqlsh {{ overlay_ip }} -f /schema.cql
+  changed_when: true

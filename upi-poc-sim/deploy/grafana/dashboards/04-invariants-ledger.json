@@ -1,0 +1,45 @@
+{
+  "title": "04 - Invariants & Net Debit Positions",
+  "uid": "upi-invariants",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Verifier Violations Total by Invariant",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "expr": "verifier_violations_total",
+          "legendFormat": "{{invariant}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "In-Flight Transactions by Bank & State",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum(upi_inflight) by (bank, state) > 0",
+          "legendFormat": "{{bank}} {{state}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Net Debit per Bank Across Sites (Minor Units)",
+      "gridPos": { "x": 0, "y": 7, "w": 24, "h": 9 },
+      "targets": [
+        {
+          "expr": "upi_net_debit_minor",
+          "legendFormat": "{{bank}} @ {{site}}"
+        }
+      ]
+    }
+  ]
+}

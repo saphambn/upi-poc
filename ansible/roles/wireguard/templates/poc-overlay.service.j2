@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=PoC overlay address and intra-site routes
+After=network-online.target
+Wants=network-online.target
+{% for r in wg_remote_sites %}
+Before=wg-quick@wg-{{ r }}.service
+{% endfor %}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/poc-overlay up
+ExecStop=/usr/local/sbin/poc-overlay down
+
+[Install]
+WantedBy=multi-user.target

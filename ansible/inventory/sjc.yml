@@ -1,0 +1,24 @@
+# Inventory PoC trên SJC: 6 VM giả lập 3 site.
+# THAY ansible_host / underlay_ip bằng IP nội bộ thật của VM trên SJC.
+# Không ghi mật khẩu, key hay token vào file này.
+all:
+  children:
+    sjc_poc:
+      children:
+        site_sg:
+          hosts:
+            app-sg:   { ansible_host: 10.20.0.11, site: sg,  vm_role: app,  overlay_ip: 10.99.1.10 }
+            data-sg:  { ansible_host: 10.20.0.12, site: sg,  vm_role: data, overlay_ip: 10.99.1.20 }
+        site_han:
+          hosts:
+            app-han:  { ansible_host: 10.20.0.21, site: han, vm_role: app,  overlay_ip: 10.99.2.10 }
+            data-han: { ansible_host: 10.20.0.22, site: han, vm_role: data, overlay_ip: 10.99.2.20 }
+        site_hl:
+          hosts:
+            app-hl:   { ansible_host: 10.20.0.31, site: hl,  vm_role: app,  overlay_ip: 10.99.3.10 }
+            data-hl:  { ansible_host: 10.20.0.32, site: hl,  vm_role: data, overlay_ip: 10.99.3.20 }
+    # Nhóm theo vai trò VM (host đã khai báo ở trên)
+    app:
+      hosts: { app-sg: {}, app-han: {}, app-hl: {} }
+    data:
+      hosts: { data-sg: {}, data-han: {}, data-hl: {} }

@@ -1,0 +1,15 @@
+# PostgreSQL trên mỗi VM app: CSDL của bank-sim tại home site; thêm CSDL URCS trên upi_control_host.
+# Mật khẩu (một secret chung, /etc/poc/secrets/postgres_password) do role secrets sinh.
+postgres_dir: /opt/poc/postgres
+postgres_data_dir: /var/lib/poc/postgres
+postgres_uid: 70                  # user postgres trong image alpine
+postgres_max_connections: 300
+postgres_shared_buffers: 512MB
+postgres_mem_limit: 2g
+
+# Lắng nghe localhost (bank-sim, urcs-sim cùng VM) và overlay (ctl verify từ upi_control_host).
+postgres_listen: "127.0.0.1,{{ overlay_ip }}"
+
+postgres_databases: >-
+  {{ [{'name': 'bank_' ~ site, 'owner': 'bank'}]
+     + ([{'name': 'urcs', 'owner': 'urcs'}] if inventory_hostname == upi_control_host else []) }}

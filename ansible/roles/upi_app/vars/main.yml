@@ -1,0 +1,98 @@
+upi_dc: "dc-{{ site }}"
+upi_site_app: "{{ groups['app'] | select('in', groups['site_' ~ site]) | first }}"
+upi_site_data: "{{ groups['data'] | select('in', groups['site_' ~ site]) | first }}"
+upi_data_ip: "{{ hostvars[upi_site_data].overlay_ip }}"
+
+# ZooKeeper: node cùng site đứng đầu
+upi_zk_connect: >-
+  {{ ([upi_site_data] + (groups['data'] | reject('equalto', upi_site_data) | list))
+     | map('extract', hostvars, 'overlay_ip') | map('regex_replace', '$', ':' ~ ports.zk_client) | join(',') }}
+
+upi_site_banks: "{{ home_dc_map | dict2items | selectattr('value', 'equalto', site) | map(attribute='key') | sort }}"
+
+# Ngân hàng -> bank-sim tại home site, qua overlay (chịu netem như WAN thật)
+upi_bank_sim_urls: >-
+  {% for b in home_dc_map | sort %}{{ b }}=http://{{ hostvars[groups['app'] | select('in', groups['site_' ~ home_dc_map[b]]) | first].overlay_ip }}:{{ ports.bank_sim }}{{ ',' if not loop.last }}{% endfor %}
+
+upi_bank_pg_dsns: >-
+  {% for b in home_dc_map | sort %}{{ b }}=postgres://bank:{{ poc_secrets.postgres_password }}@{{ hostvars[groups['app'] | select('in', groups['site_' ~ home_dc_map[b]]) | first].overlay_ip }}:{{ ports.postgres }}/bank_{{ home_dc_map[b] }}?sslmode=disable{{ ',' if not loop.last }}{% endfor %}
+
+upi_keydb_urls: >-
+  {% for h in groups['data'] %}dc-{{ hostvars[h].site }}=redis://{{ hostvars[h].overlay_ip }}:{{ ports.keydb }}{{ ',' if not loop.last }}{% endfor %}
+
+upi_is_control: "{{ inventory_hostname == upi_control_host }}"
+
+# Biến môi trường từng dịch vụ (ghi vào {{ upi_dir }}/env/<tên>.env, 0600)
+upi_env:
+  pu: >-
+    {{ {
+      'DC_ID': upi_dc,
+      'PU_INSTANCE_ID': 'pu-' ~ site ~ '-1',
+      'HTTP_ADDR': ':' ~ ports.pu,
+      'MODE': upi_mode,
+      'HOME_DC_MAP_FILE': '/etc/upi/home_dc_map.yaml',
+      'KEYDB_URL': 'redis://' ~ upi_data_ip ~ ':' ~ ports.keydb,
+      'KEYDB_PASSWORD': poc_secrets.keydb_password,
+      'KAFKA_BOOTSTRAP': upi_data_ip ~ ':' ~ ports.kafka,
+      'CASSANDRA_CONTACT_POINTS': upi_data_ip,
+      'CASSANDRA_LOCAL_DC': 'dc_' ~ site,
+      'CASSANDRA_WRITE_CL': upi_cassandra_write_cl,
+      'CASSANDRA_READ_CL': upi_cassandra_read_cl,
+      'ZK_CONNECT': upi_zk_connect,
+      'ZK_SESSION_TIMEOUT_MS': upi_zk_session_timeout_ms,
+      'LEASE_GRACE_MS': upi_lease_grace_ms,
+      'SAFETY_MARGIN_MINOR': upi_safety_margin_minor,
+      'BANK_SIM_URLS': upi_bank_sim_urls,
+      'ADMIN_TOKEN': poc_secrets.admin_token,
+      'AUTO_TAKEOVER': upi_auto_takeover | string | lower,
+      'OTEL_EXPORTER_OTLP_ENDPOINT': upi_otel_endpoint,
+      'OTEL_TRACES_SAMPLER_ARG': upi_otel_sampler,
+      'GOMEMLIMIT': upi_gomemlimit.pu,
+    } | combine(upi_pu_env_extra) }}
+  bank-sim:
+    DC_ID: "{{ upi_dc }}"
+    HTTP_ADDR: ":{{ ports.bank_sim }}"
+    BANKS: "{{ upi_site_banks | join(',') }}"
+    POSTGRES_DSN: "postgres://bank:{{ poc_secrets.postgres_password }}@127.0.0.1:{{ ports.postgres }}/bank_{{ site }}?sslmode=disable"
+    HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+    OTEL_EXPORTER_OTLP_ENDPOINT: "{{ upi_otel_endpoint }}"
+    GOMEMLIMIT: "{{ upi_gomemlimit.bank_sim }}"
+  lag-probe:
+    DC_ID: "{{ upi_dc }}"
+    PEER_DCS: "{{ sites | reject('equalto', site) | map('regex_replace', '^', 'dc-') | join(',') }}"
+    HTTP_ADDR: ":{{ ports.lag_probe }}"
+    KEYDB_URL: "redis://{{ upi_data_ip }}:{{ ports.keydb }}"
+    KEYDB_PASSWORD: "{{ poc_secrets.keydb_password }}"
+    KAFKA_BOOTSTRAP: "{{ upi_data_ip }}:{{ ports.kafka }}"
+    GOMEMLIMIT: "{{ upi_gomemlimit.lag_probe }}"
+  loadgen:
+    DC_ID: "{{ upi_dc }}"
+    AGENT_ID: "ag-{{ site }}"
+    HTTP_ADDR: ":{{ ports.loadgen }}"
+    TARGET_URL: "http://{{ overlay_ip }}:{{ ports.haproxy_client }}/v1/pay"
+    HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+    OUTPUT_DIR: /runs
+    OTEL_EXPORTER_OTLP_ENDPOINT: "{{ upi_otel_endpoint }}"
+    GOMEMLIMIT: "{{ upi_gomemlimit.loadgen }}"
+  urcs:
+    HTTP_ADDR: ":{{ ports.urcs }}"
+    POSTGRES_DSN: "postgres://urcs:{{ poc_secrets.postgres_password }}@127.0.0.1:{{ ports.postgres }}/urcs?sslmode=disable"
+    KAFKA_BOOTSTRAP: "{{ upi_data_ip }}:{{ ports.kafka }}"
+    GOMEMLIMIT: "{{ upi_gomemlimit.urcs }}"
+  # ctl chạy trên upi_control_host. Admin API PU và loadgen đi underlay để vẫn điều khiển được khi phân vùng (L4);
+  # KeyDB, Kafka, Cassandra, ZooKeeper, PostgreSQL chỉ nghe trên overlay.
+  ctl:
+    HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+    ADMIN_TOKEN: "{{ poc_secrets.admin_token }}"
+    KEYDB_PASSWORD: "{{ poc_secrets.keydb_password }}"
+    KEYDB_URLS: "{{ upi_keydb_urls }}"
+    ZK_CONNECT: "{{ upi_zk_connect }}"
+    CASSANDRA_CONTACT_POINTS: "{{ upi_data_ip }}"
+    KAFKA_BOOTSTRAP: "{{ upi_data_ip }}:{{ ports.kafka }}"
+    PU_URL: "http://{{ underlay_ip }}:{{ ports.pu }}"
+    PU_URLS: "{{ groups['app'] | map('extract', hostvars, 'underlay_ip') | map('regex_replace', '^(.*)$', 'http://\\1:' ~ ports.pu) | join(',') }}"
+    LOADGEN_URLS: "{{ groups['app'] | map('extract', hostvars, 'underlay_ip') | map('regex_replace', '^(.*)$', 'http://\\1:' ~ ports.loadgen) | join(',') }}"
+    URCS_POSTGRES_DSN: "postgres://urcs:{{ poc_secrets.postgres_password }}@127.0.0.1:{{ ports.postgres }}/urcs?sslmode=disable"
+    BANK_PG_DSNS: "{{ upi_bank_pg_dsns }}"
+
+upi_services: "{{ ['pu', 'bank-sim', 'lag-probe', 'loadgen'] + (['urcs', 'ctl'] if upi_is_control else []) }}"

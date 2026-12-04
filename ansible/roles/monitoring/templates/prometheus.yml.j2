@@ -1,0 +1,92 @@
+# {{ ansible_managed }}
+# Scrape qua underlay (không bị netem / phân vùng WireGuard); blackbox probe qua overlay.
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+  external_labels: { poc: sjc-multi-dc }
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["{{ underlay_ip }}:{{ ports.prometheus }}"]
+
+  - job_name: node
+    static_configs:
+{% for h in groups['sjc_poc'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.node_exporter }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}", vm_role: "{{ hostvars[h].vm_role }}" }
+{% endfor %}
+
+  - job_name: keydb
+    scrape_interval: 5s
+    static_configs:
+{% for h in groups['data'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.redis_exporter }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+  - job_name: kafka
+    static_configs:
+{% for h in groups['data'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.kafka_exporter }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+  - job_name: zookeeper
+    static_configs:
+{% for h in groups['data'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.zk_metrics }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+  - job_name: haproxy
+    static_configs:
+{% for h in groups['app'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.haproxy_stats }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+  - job_name: envoy
+    metrics_path: /stats/prometheus
+    static_configs:
+{% for h in groups['app'] %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ ports.envoy_admin }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+  # App upi-poc-sim (role upi_app): /actuator/prometheus
+{% for job, port, hosts in [('pu', ports.pu, groups['app']), ('lag_probe', ports.lag_probe, groups['app']), ('loadgen', ports.loadgen, groups['app']), ('urcs', ports.urcs, [upi_control_host])] %}
+  - job_name: {{ job }}
+    metrics_path: /actuator/prometheus
+{% if job in ['pu', 'lag_probe'] %}
+    scrape_interval: 5s
+{% endif %}
+    static_configs:
+{% for h in hosts %}
+      - targets: ["{{ hostvars[h].underlay_ip }}:{{ port }}"]
+        labels: { vm: "{{ h }}", site: "{{ hostvars[h].site }}" }
+{% endfor %}
+
+{% endfor %}
+
+{% for job, module, port in [('wan_icmp', 'icmp', none), ('wan_tcp_keydb', 'tcp_connect', ports.keydb)] %}
+  # RTT từng cặp site: blackbox trên app-<src> probe IP overlay của data-<dst>
+  - job_name: {{ job }}
+    scrape_interval: 5s
+    metrics_path: /probe
+    params: { module: [{{ module }}] }
+    static_configs:
+{% for p in groups['app'] %}
+{% for d in groups['data'] %}
+      - targets: ["{{ hostvars[d].overlay_ip }}{{ (':' ~ port) if port else '' }}"]
+        labels: { src: "{{ hostvars[p].site }}", dst: "{{ hostvars[d].site }}", __prober: "{{ hostvars[p].underlay_ip }}:{{ ports.blackbox_exporter }}" }
+{% endfor %}
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - source_labels: [__prober]
+        target_label: __address__
+{% endfor %}

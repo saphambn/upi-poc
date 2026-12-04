@@ -1,0 +1,5 @@
+- name: Restart wireguard interfaces
+  ansible.builtin.systemd_service:
+    name: "wg-quick@wg-{{ item }}"
+    state: restarted
+  loop: "{{ wg_remote_sites }}"

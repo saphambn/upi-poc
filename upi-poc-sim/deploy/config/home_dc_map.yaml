@@ -1,0 +1,18 @@
+dcs:
+  - dc-sg
+  - dc-han
+  - dc-hl
+
+banks:
+  BANK01: { homeDc: dc-sg,  standbyDc: dc-han, capMinor: 5000000000 }
+  BANK02: { homeDc: dc-sg,  standbyDc: dc-han, capMinor: 5000000000 }
+  BANK03: { homeDc: dc-sg,  standbyDc: dc-hl,  capMinor: 5000000000 }
+  BANK04: { homeDc: dc-sg,  standbyDc: dc-hl,  capMinor: 5000000000 }
+  BANK05: { homeDc: dc-han, standbyDc: dc-sg,  capMinor: 5000000000 }
+  BANK06: { homeDc: dc-han, standbyDc: dc-sg,  capMinor: 5000000000 }
+  BANK07: { homeDc: dc-han, standbyDc: dc-hl,  capMinor: 5000000000 }
+  BANK08: { homeDc: dc-han, standbyDc: dc-hl,  capMinor: 5000000000 }
+  BANK09: { homeDc: dc-hl,  standbyDc: dc-sg,  capMinor: 5000000000 }
+  BANK10: { homeDc: dc-hl,  standbyDc: dc-sg,  capMinor: 5000000000 }
+  BANK11: { homeDc: dc-hl,  standbyDc: dc-han, capMinor: 5000000000 }
+  BANK12: { homeDc: dc-hl,  standbyDc: dc-han, capMinor: 5000000000 }

@@ -1,0 +1,48 @@
+# Kiểm chứng RTT qua overlay giữa mọi cặp VM so với hồ sơ mong đợi.
+#   ansible-playbook check_latency.yml -e latency_profile=L1
+# Không dùng khi đang phân vùng hoặc ở L3 (jitter/mất gói làm sai lệch).
+- name: Verify RTT matrix
+  hosts: sjc_poc
+  gather_facts: false
+  vars:
+    latency_profile: L0
+    ping_count: 20
+    tolerance_ms: 3
+  tasks:
+    - name: Ping every other VM over overlay
+      ansible.builtin.command: ping -c {{ ping_count }} -i 0.2 -q {{ hostvars[item].overlay_ip }}
+      loop: "{{ groups['sjc_poc'] | reject('equalto', inventory_hostname) | list }}"
+      register: pings
+      changed_when: false
+      failed_when: false
+
+    - name: Evaluate RTT
+      ansible.builtin.set_fact:
+        rtt_report: "{{ rtt_report | default([]) + [row] }}"
+      loop: "{{ pings.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      vars:
+        peer: "{{ item.item }}"
+        rsite: "{{ hostvars[peer].site }}"
+        key: "{{ (site_index[site] < site_index[rsite]) | ternary(site ~ '-' ~ rsite, rsite ~ '-' ~ site) }}"
+        expected: >-
+          {{ 0 if (rsite == site or latency_profiles[latency_profile].rtt_ms is not defined)
+             else latency_profiles[latency_profile].rtt_ms[key] }}
+        avg: "{{ (item.stdout | regex_search('= [0-9.]+/([0-9.]+)/', '\\1') | default(['-1'], true) | first) | float }}"
+        row:
+          from: "{{ inventory_hostname }}"
+          to: "{{ peer }}"
+          expected_ms: "{{ expected | float }}"
+          avg_ms: "{{ avg }}"
+          ok: "{{ avg | float >= 0 and (avg | float) >= (expected | float) - 0.5 and (avg | float) <= (expected | float) + tolerance_ms }}"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{% for r in rtt_report %}{{ r.from }} -> {{ r.to }}: {{ r.avg_ms }} ms (muc tieu {{ r.expected_ms }}) {{ 'OK' if r.ok | bool else 'LECH' }}{{ '\n' }}{% endfor %}"
+
+    - name: Assert RTT within tolerance
+      ansible.builtin.assert:
+        that: rtt_report | rejectattr('ok', 'equalto', true) | list | length == 0
+        fail_msg: "Sai lệch RTT: {{ rtt_report | rejectattr('ok', 'equalto', true) | list }}"
+        quiet: true

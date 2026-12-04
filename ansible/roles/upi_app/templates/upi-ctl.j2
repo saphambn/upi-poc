@@ -1,0 +1,12 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# ctl của upi-poc-sim (init, mode, takeover, verify, run...). Chạy bằng root (đọc env chứa secret).
+# Kịch bản: /etc/upi/scenarios/<tên>.yaml. Kết quả: {{ upi_runs_dir }} (trong container: /runs).
+set -e
+tty=""
+[ -t 0 ] && [ -t 1 ] && tty="-t"
+exec docker run --rm -i $tty --network host \
+  --env-file {{ upi_dir }}/env/ctl.env \
+  -v {{ upi_dir }}/config:/etc/upi:ro \
+  -v {{ upi_runs_dir }}:/runs -w /runs \
+  {{ upi_image }}:current /usr/local/bin/ctl "$@"

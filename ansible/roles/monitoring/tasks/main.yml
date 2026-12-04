@@ -1,0 +1,70 @@
+- name: Monitoring directory
+  ansible.builtin.file:
+    path: "{{ mon_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Exporter / Prometheus configs
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ mon_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: compose.yml.j2, dest: compose.yml, when: true }
+    - { src: blackbox.yml.j2, dest: blackbox.yml, when: "{{ vm_role == 'app' }}" }
+    - { src: prometheus.yml.j2, dest: prometheus.yml, when: "{{ inventory_hostname == mon_central_host }}" }
+    - { src: grafana-datasources.yml.j2, dest: grafana-datasources.yml, when: "{{ inventory_hostname == mon_central_host }}" }
+    - { src: grafana-dashboards.yml.j2, dest: grafana-dashboards.yml, when: "{{ inventory_hostname == mon_central_host }}" }
+  when: item.when | bool
+  register: mon_files
+
+- name: redis_exporter credentials
+  ansible.builtin.copy:
+    dest: "{{ mon_dir }}/redis_exporter.env"
+    content: "REDIS_PASSWORD={{ poc_secrets.keydb_password }}\n"
+    mode: "0600"
+  when: vm_role == 'data'
+  no_log: true
+
+- name: Prometheus / Grafana data dirs
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ prometheus_data_dir }}", owner: "65534" }
+    - { path: "{{ grafana_data_dir }}", owner: "472" }
+  when: inventory_hostname == mon_central_host
+
+- name: Grafana admin password (đọc được bởi uid grafana)
+  ansible.builtin.copy:
+    dest: "{{ mon_dir }}/grafana_admin_password"
+    content: "{{ poc_secrets.grafana_admin_password }}"
+    owner: "472"
+    mode: "0400"
+  when: inventory_hostname == mon_central_host
+  no_log: true
+
+# Grafana đọc lại thư mục mỗi 30 s, không cần khởi động lại khi chỉ JSON đổi
+- name: Grafana dashboards directory
+  ansible.builtin.file:
+    path: "{{ mon_dir }}/dashboards"
+    state: directory
+    mode: "0755"
+  when: inventory_hostname == mon_central_host
+
+- name: Grafana dashboards
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ mon_dir }}/dashboards/"
+    mode: "0644"
+  with_fileglob: "{{ grafana_dashboards_src }}/*.json"
+  when: inventory_hostname == mon_central_host
+
+- name: Start monitoring stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ mon_dir }}"
+    pull: missing
+    remove_orphans: true
+    recreate: "{{ 'always' if mon_files is changed else 'auto' }}"

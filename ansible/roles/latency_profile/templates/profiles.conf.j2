@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+# profile  remote  delay_ms(một chiều = RTT/2)  jitter_ms  loss_pct
+{% for name, p in latency_profiles.items() if p.rtt_ms is defined %}
+{% for r in sites | difference([site]) %}
+{% set key = (site_index[site] < site_index[r]) | ternary(site ~ '-' ~ r, r ~ '-' ~ site) %}
+{{ name }} {{ r }} {{ p.rtt_ms[key] / 2 }} {{ p.jitter_ms | default(0) }} {{ p.loss_pct | default(0) }}
+{% endfor %}
+{% endfor %}

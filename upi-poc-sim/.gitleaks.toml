@@ -1,0 +1,8 @@
+title = "UPI PoC Gitleaks Configuration"
+
+[allowlist]
+description = "Allow documentation examples, test fixtures, and placeholder env references"
+paths = [
+  '''^deploy/compose/\.env\.example$''',
+  '''_test\.go$''',
+]

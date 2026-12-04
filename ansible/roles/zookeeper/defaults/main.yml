@@ -1,0 +1,7 @@
+zk_dir: /opt/poc/zookeeper
+zk_data_dir: /var/lib/poc/zookeeper
+# RTT WAN tới 40 ms (+ spike 100 ms ở L3): nới initLimit/syncLimit (đơn vị tick 2 s)
+zk_tick_time: 2000
+zk_init_limit: 20
+zk_sync_limit: 10
+zk_heap: 1g

@@ -1,0 +1,67 @@
+# Đóng gói source trên máy điều khiển (tar tất định: cùng nội dung -> cùng checksum -> cùng tag image)
+- name: Home DC map của app khớp home_dc_map của Envoy
+  vars:
+    app_map: "{{ lookup('ansible.builtin.file', upi_src_dir ~ '/deploy/config/home_dc_map.yaml') | from_yaml }}"
+  ansible.builtin.assert:
+    that:
+      - (app_map.banks | sort) == (home_dc_map | sort)
+      - (app_map.banks | dict2items | map(attribute='value.homeDc') | list) == (app_map.banks | dict2items | map(attribute='key') | map('extract', home_dc_map) | map('regex_replace', '^', 'dc-') | list)
+    fail_msg: deploy/config/home_dc_map.yaml (app) và home_dc_map (group_vars/all.yml) lệch nhau
+    quiet: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Package source
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mkdir -p "$(dirname '{{ upi_pkg_local }}')"
+    cd '{{ upi_src_dir }}'
+    tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+        --exclude='*.test' -cf - go.mod go.sum cmd internal deploy/config \
+      | gzip -n > '{{ upi_pkg_local }}'
+    sha256sum '{{ upi_pkg_local }}' | cut -c1-12
+  args:
+    executable: /bin/bash
+  register: upi_pkg
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+
+- name: Image tag theo nội dung source
+  ansible.builtin.set_fact:
+    upi_tag: "src-{{ upi_pkg.stdout }}"
+
+- name: App directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - { path: "{{ upi_dir }}" }
+    - { path: "{{ upi_dir }}/env", mode: "0700" }
+    - { path: "{{ upi_runs_dir }}", owner: "{{ upi_uid }}" }
+
+- name: Copy source package
+  ansible.builtin.copy:
+    src: "{{ upi_pkg_local }}"
+    dest: "{{ upi_dir }}/src.tar.gz"
+    mode: "0644"
+  register: upi_src_pkg
+
+- name: Source tree present
+  ansible.builtin.stat:
+    path: "{{ upi_dir }}/src/go.mod"
+  register: upi_src_tree
+
+- name: Unpack source (thay toàn bộ cây cũ)
+  ansible.builtin.shell: |
+    set -e
+    rm -rf {{ upi_dir }}/src.new
+    mkdir {{ upi_dir }}/src.new
+    tar -xzf {{ upi_dir }}/src.tar.gz -C {{ upi_dir }}/src.new
+    rm -rf {{ upi_dir }}/src
+    mv {{ upi_dir }}/src.new {{ upi_dir }}/src
+  when: upi_src_pkg is changed or not upi_src_tree.stat.exists

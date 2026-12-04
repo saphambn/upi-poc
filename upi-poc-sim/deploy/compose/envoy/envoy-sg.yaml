@@ -1,0 +1,94 @@
+static_resources:
+  listeners:
+    - name: ingress_http
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8080 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: envoy_sg
+                route_config:
+                  name: upi_routes
+                  virtual_hosts:
+                    - name: upi_vh
+                      domains: ["*"]
+                      routes:
+                        # Multi-writer bypasses home DC forwarding via explicit header
+                        - match:
+                            prefix: "/v1/pay"
+                            headers:
+                              - name: "x-routing-mode"
+                                string_match: { exact: "multi-writer" }
+                          route:
+                            cluster: local_pu
+                        # Local home banks: BANK01..BANK04
+                        - match:
+                            prefix: "/v1/pay"
+                            headers:
+                              - name: "x-remitter-bank"
+                                string_match: { safe_regex: { regex: "^BANK0[1-4]$" } }
+                          route:
+                            cluster: local_pu
+                        # Remote dc-han banks: BANK05..BANK08
+                        - match:
+                            prefix: "/v1/pay"
+                            headers:
+                              - name: "x-remitter-bank"
+                                string_match: { safe_regex: { regex: "^BANK0[5-8]$" } }
+                          route:
+                            cluster: remote_han_internal
+                            prefix_rewrite: "/internal/v1/pay"
+                          request_headers_to_add:
+                            - header: { key: "x-forwarded-dc", value: "dc-sg" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        # Remote dc-hl banks: BANK09..BANK12
+                        - match:
+                            prefix: "/v1/pay"
+                            headers:
+                              - name: "x-remitter-bank"
+                                string_match: { safe_regex: { regex: "^(BANK09|BANK1[0-2])$" } }
+                          route:
+                            cluster: remote_hl_internal
+                            prefix_rewrite: "/internal/v1/pay"
+                          request_headers_to_add:
+                            - header: { key: "x-forwarded-dc", value: "dc-sg" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - match: { prefix: "/" }
+                          route: { cluster: local_pu }
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: local_pu
+      type: STRICT_DNS
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: local_pu
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address: { socket_address: { address: pu-sg, port_value: 8080 } }
+    - name: remote_han_internal
+      type: STATIC
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: remote_han_internal
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address: { socket_address: { address: 172.30.0.20, port_value: 9443 } }
+    - name: remote_hl_internal
+      type: STATIC
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: remote_hl_internal
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address: { socket_address: { address: 172.30.0.30, port_value: 9443 } }

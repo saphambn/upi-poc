@@ -1,0 +1,17 @@
+# ZooKeeper /upi/owners, epoch + cap trên KeyDB mọi site, schema Cassandra, topic Kafka (idempotent trừ cap).
+- name: Cluster init marker
+  ansible.builtin.stat:
+    path: "{{ upi_dir }}/.cluster-initialized"
+  register: upi_init_marker
+
+- name: ctl init
+  ansible.builtin.command: /usr/local/bin/upi-ctl init
+  register: upi_ctl_init
+  when: upi_force_init | bool or not upi_init_marker.stat.exists
+
+- name: Mark initialized
+  ansible.builtin.copy:
+    dest: "{{ upi_dir }}/.cluster-initialized"
+    content: "{{ upi_tag }}\n"
+    mode: "0644"
+  when: upi_ctl_init is changed

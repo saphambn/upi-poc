@@ -1,0 +1,80 @@
+# {{ ansible_managed }}
+# {{ inventory_hostname }} (dc-{{ site }}), routing mode: {{ envoy_routing_mode }}
+admin:
+  address:
+    socket_address: { address: {{ underlay_ip }}, port_value: {{ ports.envoy_admin }} }
+
+static_resources:
+  listeners:
+    - name: ingress
+      address:
+        socket_address: { address: 127.0.0.1, port_value: {{ ports.envoy }} }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingress
+                use_remote_address: false
+                route_config:
+                  name: home_dc
+                  virtual_hosts:
+                    - name: all
+                      domains: ["*"]
+                      routes:
+                        # Chặn chuyển tiếp vòng: request đã mang x-forwarded-dc không được route tiếp
+                        - match:
+                            prefix: "/"
+                            headers:
+                              - name: x-forwarded-dc
+                                present_match: true
+                          direct_response: { status: 421 }
+{% if envoy_routing_mode == 'home' %}
+{% for bank, dc in home_dc_map.items() if dc != site %}
+                        - match:
+                            path: "/v1/pay"
+                            headers:
+                              - name: x-remitter-bank
+                                string_match: { exact: "{{ bank }}" }
+                          route:
+                            cluster: home_{{ dc }}
+                            prefix_rewrite: "/internal/v1/pay"
+                            timeout: {{ gw_route_timeout }}
+                          request_headers_to_add:
+                            - header: { key: x-forwarded-dc, value: "dc-{{ site }}" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+{% endfor %}
+{% endif %}
+                        - match: { prefix: "/" }
+                          route:
+                            cluster: pu_local
+                            timeout: {{ gw_route_timeout }}
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: pu_local
+      type: STATIC
+      connect_timeout: 1s
+      load_assignment:
+        cluster_name: pu_local
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: 127.0.0.1, port_value: {{ ports.pu }} }
+{% for h in groups['app'] if hostvars[h].site != site %}
+    # HAProxy nội bộ của home DC {{ hostvars[h].site }} (qua WireGuard, chịu netem)
+    - name: home_{{ hostvars[h].site }}
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: home_{{ hostvars[h].site }}
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: {{ hostvars[h].overlay_ip }}, port_value: {{ ports.haproxy_internal }} }
+{% endfor %}

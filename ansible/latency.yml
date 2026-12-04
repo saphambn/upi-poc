@@ -1,0 +1,8 @@
+# Đặt hồ sơ độ trễ / phân vùng.
+#   ansible-playbook latency.yml -e latency_profile=L1
+#   ansible-playbook latency.yml -e latency_profile=L1 -e partition_site=han      # T7
+#   ansible-playbook latency.yml -e latency_profile=L1 -e partition_pairs=sg-han  # T8
+#   ansible-playbook latency.yml -e latency_profile=L1                            # heal (không truyền partition_*)
+- name: Apply latency profile
+  hosts: sjc_poc
+  roles: [latency_profile]

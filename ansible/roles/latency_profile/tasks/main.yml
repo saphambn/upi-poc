@@ -1,0 +1,126 @@
+- name: Validate requested profile
+  ansible.builtin.assert:
+    that: latency_profile in latency_profiles
+    fail_msg: "latency_profile phải là một trong {{ latency_profiles.keys() | list }}"
+  run_once: true
+
+- name: Install tc and iptables (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: [iproute2, iptables]
+    state: present
+    lock_timeout: 300
+  timeout: 900
+  when: ansible_os_family == 'Debian'
+
+- name: Install tc and iptables (RHEL/Rocky)
+  ansible.builtin.dnf:
+    name: [iproute-tc, iptables-nft]
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+# Trên Rocky/RHEL 9, sch_netem nằm trong kernel-modules-extra.
+- name: Load sch_netem
+  ansible.builtin.command: modprobe sch_netem
+  register: netem_mod
+  changed_when: false
+  failed_when: false
+
+- name: Install kernel-modules-extra for running kernel (RHEL/Rocky)
+  ansible.builtin.dnf:
+    name: "kernel-modules-extra-{{ ansible_kernel }}"
+    state: present
+  when: netem_mod.rc != 0 and ansible_os_family == 'RedHat'
+
+- name: Load sch_netem (retry)
+  ansible.builtin.command: modprobe sch_netem
+  when: netem_mod.rc != 0
+  changed_when: false
+
+- name: Load sch_netem at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/sch_netem.conf
+    content: "sch_netem\n"
+    mode: "0644"
+
+- name: Config directory
+  ansible.builtin.file:
+    path: /etc/latency-profile
+    state: directory
+    mode: "0755"
+
+- name: Render peers and profiles
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/latency-profile/{{ item }}"
+    mode: "0644"
+  loop: [peers.conf, profiles.conf]
+
+- name: Install latency-profile tool
+  ansible.builtin.copy:
+    src: latency-profile
+    dest: /usr/local/sbin/latency-profile
+    mode: "0755"
+
+- name: Compute sites to cut from this host
+  ansible.builtin.set_fact:
+    lp_cut: >-
+      {%- set cut = [] -%}
+      {%- set pairs = (partition_pairs | string).split(',') | map('trim') | reject('equalto', '') | list -%}
+      {%- for r in sites | difference([site]) -%}
+        {%- set key = (site_index[site] < site_index[r]) | ternary(site ~ '-' ~ r, r ~ '-' ~ site) -%}
+        {%- if partition_site in [site, r] or key in pairs -%}{%- set _ = cut.append(r) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ cut | join(',') }}
+
+- name: Apply netem profile
+  ansible.builtin.command: /usr/local/sbin/latency-profile apply {{ latency_profile }}
+  register: lp_apply
+  changed_when: true
+
+- name: Apply partition (L4)
+  ansible.builtin.command: /usr/local/sbin/latency-profile partition {{ lp_cut }}
+  when: lp_cut | length > 0
+  changed_when: true
+
+- name: Heal partitions
+  ansible.builtin.command: /usr/local/sbin/latency-profile heal
+  when: lp_cut | length == 0
+  changed_when: true
+
+- name: Show status
+  ansible.builtin.command: /usr/local/sbin/latency-profile status
+  register: lp_status
+  changed_when: false
+
+- name: Status
+  ansible.builtin.debug:
+    var: lp_status.stdout_lines
+
+- name: Record event on control node (hồ sơ lượt chạy)
+  ansible.builtin.lineinfile:
+    path: "{{ latency_event_log }}"
+    line: >-
+      {{ now(utc=true).isoformat() }} profile={{ latency_profile }}
+      partition_site={{ partition_site | default('', true) }} partition_pairs={{ partition_pairs | default('', true) }}
+    create: true
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Annotate Grafana
+  ansible.builtin.uri:
+    url: "{{ grafana_url }}/api/annotations"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lookup('env', 'GRAFANA_TOKEN') }}"
+    body_format: json
+    body:
+      tags: [latency-profile, "{{ latency_profile }}"]
+      text: "latency {{ latency_profile }}; partition_site={{ partition_site }}; partition_pairs={{ partition_pairs }}"
+    status_code: [200]
+  delegate_to: localhost
+  become: false
+  run_once: true
+  no_log: true
+  when: grafana_url | length > 0 and lookup('env', 'GRAFANA_TOKEN') | length > 0

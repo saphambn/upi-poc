@@ -1,0 +1,668 @@
+networks:
+  net-mesh:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  net-sg:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24
+  net-han:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.2.0/24
+  net-hl:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.3.0/24
+
+x-netem-base: &netem-base
+  build: ./netem
+  cap_add: [NET_ADMIN]
+  environment:
+    NETEM_DELAY_MS: ${NETEM_DELAY_MS:-12.5ms}
+  restart: unless-stopped
+
+services:
+  # =================== ZooKeeper Ensemble (3 nodes across 3 sites) ===================
+  zk-1:
+    image: zookeeper:3.9.3
+    hostname: zk-1
+    environment:
+      ZOO_MY_ID: 1
+      ZOO_SERVERS: server.1=0.0.0.0:2888:3888;2181 server.2=172.30.0.27:2888:3888;2181 server.3=172.30.0.37:2888:3888;2181
+      ZOO_TICK_TIME: 2000
+      ZOO_INIT_LIMIT: 10
+      ZOO_SYNC_LIMIT: 5
+      JVMFLAGS: "-Xmx256m"
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.17 }
+
+  zk-2:
+    image: zookeeper:3.9.3
+    hostname: zk-2
+    environment:
+      ZOO_MY_ID: 2
+      ZOO_SERVERS: server.1=172.30.0.17:2888:3888;2181 server.2=0.0.0.0:2888:3888;2181 server.3=172.30.0.37:2888:3888;2181
+      ZOO_TICK_TIME: 2000
+      ZOO_INIT_LIMIT: 10
+      ZOO_SYNC_LIMIT: 5
+      JVMFLAGS: "-Xmx256m"
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.27 }
+
+  zk-3:
+    image: zookeeper:3.9.3
+    hostname: zk-3
+    environment:
+      ZOO_MY_ID: 3
+      ZOO_SERVERS: server.1=172.30.0.17:2888:3888;2181 server.2=172.30.0.27:2888:3888;2181 server.3=0.0.0.0:2888:3888;2181
+      ZOO_TICK_TIME: 2000
+      ZOO_INIT_LIMIT: 10
+      ZOO_SYNC_LIMIT: 5
+      JVMFLAGS: "-Xmx256m"
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.37 }
+
+  # =================== KeyDB 6.3.4 Active-Replica Mesh ===================
+  keydb-sg:
+    image: eqalpha/keydb:x86_64_v6.3.4
+    command: >
+      keydb-server
+      --active-replica yes --multi-master yes
+      --replicaof 172.30.0.24 6379 --replicaof 172.30.0.34 6379
+      --requirepass ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --masterauth ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --appendonly yes --appendfsync everysec
+      --repl-backlog-size 256mb
+      --client-output-buffer-limit normal 256mb 128mb 60
+      --server-threads 2
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.14 }
+
+  keydb-han:
+    image: eqalpha/keydb:x86_64_v6.3.4
+    command: >
+      keydb-server
+      --active-replica yes --multi-master yes
+      --replicaof 172.30.0.14 6379 --replicaof 172.30.0.34 6379
+      --requirepass ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --masterauth ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --appendonly yes --appendfsync everysec
+      --repl-backlog-size 256mb
+      --client-output-buffer-limit normal 256mb 128mb 60
+      --server-threads 2
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.24 }
+
+  keydb-hl:
+    image: eqalpha/keydb:x86_64_v6.3.4
+    command: >
+      keydb-server
+      --active-replica yes --multi-master yes
+      --replicaof 172.30.0.14 6379 --replicaof 172.30.0.24 6379
+      --requirepass ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --masterauth ${KEYDB_PASSWORD:?KEYDB_PASSWORD must be set}
+      --appendonly yes --appendfsync everysec
+      --repl-backlog-size 256mb
+      --client-output-buffer-limit normal 256mb 128mb 60
+      --server-threads 2
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.34 }
+
+  # =================== Kafka 4.x KRaft + MirrorMaker 2 ===================
+  kafka-sg:
+    image: apache/kafka:4.0.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: LOCAL://:9092,MESH://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: LOCAL://kafka-sg:9092,MESH://172.30.0.15:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: LOCAL:PLAINTEXT,MESH:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: LOCAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms256M"
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X5sg0"
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.15 }
+
+  kafka-han:
+    image: apache/kafka:4.0.0
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 2@localhost:9093
+      KAFKA_LISTENERS: LOCAL://:9092,MESH://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: LOCAL://kafka-han:9092,MESH://172.30.0.25:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: LOCAL:PLAINTEXT,MESH:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: LOCAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms256M"
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X5han"
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.25 }
+
+  kafka-hl:
+    image: apache/kafka:4.0.0
+    environment:
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 3@localhost:9093
+      KAFKA_LISTENERS: LOCAL://:9092,MESH://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: LOCAL://kafka-hl:9092,MESH://172.30.0.35:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: LOCAL:PLAINTEXT,MESH:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: LOCAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms256M"
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X5hl0"
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.35 }
+
+  mm2-sg:
+    image: apache/kafka:4.0.0
+    depends_on: [kafka-sg, kafka-han, kafka-hl]
+    command: ["/opt/kafka/bin/connect-mirror-maker.sh", "/etc/mm2/mm2.properties"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx256M -Xms128M"
+    volumes:
+      - ./mm2/mm2-sg.properties:/etc/mm2/mm2.properties:ro
+    networks: [net-sg, net-mesh]
+
+  mm2-han:
+    image: apache/kafka:4.0.0
+    depends_on: [kafka-sg, kafka-han, kafka-hl]
+    command: ["/opt/kafka/bin/connect-mirror-maker.sh", "/etc/mm2/mm2.properties"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx256M -Xms128M"
+    volumes:
+      - ./mm2/mm2-han.properties:/etc/mm2/mm2.properties:ro
+    networks: [net-han, net-mesh]
+
+  mm2-hl:
+    image: apache/kafka:4.0.0
+    depends_on: [kafka-sg, kafka-han, kafka-hl]
+    command: ["/opt/kafka/bin/connect-mirror-maker.sh", "/etc/mm2/mm2.properties"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx256M -Xms128M"
+    volumes:
+      - ./mm2/mm2-hl.properties:/etc/mm2/mm2.properties:ro
+    networks: [net-hl, net-mesh]
+
+  # =================== Cassandra 5.0 Multi-DC Cluster ===================
+  cassandra-sg:
+    image: cassandra:5.0
+    environment:
+      CASSANDRA_CLUSTER_NAME: upi-poc
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_DC: dc_sg
+      CASSANDRA_RACK: rack1
+      CASSANDRA_SEEDS: 172.30.0.16,172.30.0.26
+      CASSANDRA_LISTEN_ADDRESS: 172.30.0.16
+      CASSANDRA_BROADCAST_ADDRESS: 172.30.0.16
+      CASSANDRA_RPC_ADDRESS: 0.0.0.0
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 172.30.1.16
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    networks:
+      net-sg: { ipv4_address: 172.30.1.16 }
+      net-mesh: { ipv4_address: 172.30.0.16 }
+
+  cassandra-han:
+    image: cassandra:5.0
+    depends_on: [cassandra-sg]
+    environment:
+      CASSANDRA_CLUSTER_NAME: upi-poc
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_DC: dc_han
+      CASSANDRA_RACK: rack1
+      CASSANDRA_SEEDS: 172.30.0.16,172.30.0.26
+      CASSANDRA_LISTEN_ADDRESS: 172.30.0.26
+      CASSANDRA_BROADCAST_ADDRESS: 172.30.0.26
+      CASSANDRA_RPC_ADDRESS: 0.0.0.0
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 172.30.2.26
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    networks:
+      net-han: { ipv4_address: 172.30.2.26 }
+      net-mesh: { ipv4_address: 172.30.0.26 }
+
+  cassandra-hl:
+    image: cassandra:5.0
+    depends_on: [cassandra-sg]
+    environment:
+      CASSANDRA_CLUSTER_NAME: upi-poc
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_DC: dc_hl
+      CASSANDRA_RACK: rack1
+      CASSANDRA_SEEDS: 172.30.0.16,172.30.0.26
+      CASSANDRA_LISTEN_ADDRESS: 172.30.0.36
+      CASSANDRA_BROADCAST_ADDRESS: 172.30.0.36
+      CASSANDRA_RPC_ADDRESS: 0.0.0.0
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 172.30.3.36
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    networks:
+      net-hl: { ipv4_address: 172.30.3.36 }
+      net-mesh: { ipv4_address: 172.30.0.36 }
+
+  # =================== PostgreSQL (Per-site Bank Simulators + URCS) ===================
+  pg-sg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: bank_sg
+    ports: ["15432:5432"]
+    networks: [net-sg]
+
+  pg-han:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: bank_han
+    ports: ["25432:5432"]
+    networks: [net-han]
+
+  pg-hl:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: bank_hl
+    ports: ["35432:5432"]
+    networks: [net-hl]
+
+  pg-urcs:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: urcs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: urcs
+    ports: ["15433:5432"]
+    networks: [net-sg]
+
+  # =================== Bank Simulators ===================
+  bank-sim-sg:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: bank-sim } }
+    depends_on: [pg-sg]
+    environment:
+      DC_ID: dc-sg
+      BANKS: BANK01,BANK02,BANK03,BANK04
+      POSTGRES_DSN: postgres://bank:${POSTGRES_PASSWORD}@pg-sg:5432/bank_sg?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 256MiB
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.13 }
+
+  bank-sim-han:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: bank-sim } }
+    depends_on: [pg-han]
+    environment:
+      DC_ID: dc-han
+      BANKS: BANK05,BANK06,BANK07,BANK08
+      POSTGRES_DSN: postgres://bank:${POSTGRES_PASSWORD}@pg-han:5432/bank_han?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 256MiB
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.23 }
+
+  bank-sim-hl:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: bank-sim } }
+    depends_on: [pg-hl]
+    environment:
+      DC_ID: dc-hl
+      BANKS: BANK09,BANK10,BANK11,BANK12
+      POSTGRES_DSN: postgres://bank:${POSTGRES_PASSWORD}@pg-hl:5432/bank_hl?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 256MiB
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.33 }
+
+  # =================== Processing Units (PU) ===================
+  pu-sg:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: pu-service } }
+    restart: unless-stopped
+    depends_on: [keydb-sg, kafka-sg, zk-1, bank-sim-sg]
+    environment:
+      DC_ID: dc-sg
+      MODE: single-writer
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      KEYDB_URL: redis://keydb-sg:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-sg:9092
+      CASSANDRA_CONTACT_POINTS: 172.30.1.16
+      CASSANDRA_LOCAL_DC: dc_sg
+      CASSANDRA_WRITE_CL: LOCAL_QUORUM
+      CASSANDRA_READ_CL: LOCAL_QUORUM
+      ZK_CONNECT: zk-1:2181,172.30.0.27:2181,172.30.0.37:2181
+      ZK_SESSION_TIMEOUT_MS: 10000
+      LEASE_GRACE_MS: 10000
+      SAFETY_MARGIN_MINOR: 500000000
+      BANK_SIM_URLS: BANK01=http://bank-sim-sg:8081,BANK02=http://bank-sim-sg:8081,BANK03=http://bank-sim-sg:8081,BANK04=http://bank-sim-sg:8081,BANK05=http://172.30.0.23:8081,BANK06=http://172.30.0.23:8081,BANK07=http://172.30.0.23:8081,BANK08=http://172.30.0.23:8081,BANK09=http://172.30.0.33:8081,BANK10=http://172.30.0.33:8081,BANK11=http://172.30.0.33:8081,BANK12=http://172.30.0.33:8081
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN must be set}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 1GiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+    ports: ["18080:8080"]
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.12 }
+
+  pu-han:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: pu-service } }
+    restart: unless-stopped
+    depends_on: [keydb-han, kafka-han, zk-2, bank-sim-han]
+    environment:
+      DC_ID: dc-han
+      MODE: single-writer
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      KEYDB_URL: redis://keydb-han:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-han:9092
+      CASSANDRA_CONTACT_POINTS: 172.30.2.26
+      CASSANDRA_LOCAL_DC: dc_han
+      CASSANDRA_WRITE_CL: LOCAL_QUORUM
+      CASSANDRA_READ_CL: LOCAL_QUORUM
+      ZK_CONNECT: 172.30.0.17:2181,zk-2:2181,172.30.0.37:2181
+      ZK_SESSION_TIMEOUT_MS: 10000
+      LEASE_GRACE_MS: 10000
+      SAFETY_MARGIN_MINOR: 500000000
+      BANK_SIM_URLS: BANK01=http://172.30.0.13:8081,BANK02=http://172.30.0.13:8081,BANK03=http://172.30.0.13:8081,BANK04=http://172.30.0.13:8081,BANK05=http://bank-sim-han:8081,BANK06=http://bank-sim-han:8081,BANK07=http://bank-sim-han:8081,BANK08=http://bank-sim-han:8081,BANK09=http://172.30.0.33:8081,BANK10=http://172.30.0.33:8081,BANK11=http://172.30.0.33:8081,BANK12=http://172.30.0.33:8081
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN must be set}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 1GiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+    ports: ["28080:8080"]
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.22 }
+
+  pu-hl:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: pu-service } }
+    restart: unless-stopped
+    depends_on: [keydb-hl, kafka-hl, zk-3, bank-sim-hl]
+    environment:
+      DC_ID: dc-hl
+      MODE: single-writer
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      KEYDB_URL: redis://keydb-hl:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-hl:9092
+      CASSANDRA_CONTACT_POINTS: 172.30.3.36
+      CASSANDRA_LOCAL_DC: dc_hl
+      CASSANDRA_WRITE_CL: LOCAL_QUORUM
+      CASSANDRA_READ_CL: LOCAL_QUORUM
+      ZK_CONNECT: 172.30.0.17:2181,172.30.0.27:2181,zk-3:2181
+      ZK_SESSION_TIMEOUT_MS: 10000
+      LEASE_GRACE_MS: 10000
+      SAFETY_MARGIN_MINOR: 500000000
+      BANK_SIM_URLS: BANK01=http://172.30.0.13:8081,BANK02=http://172.30.0.13:8081,BANK03=http://172.30.0.13:8081,BANK04=http://172.30.0.13:8081,BANK05=http://172.30.0.23:8081,BANK06=http://172.30.0.23:8081,BANK07=http://172.30.0.23:8081,BANK08=http://172.30.0.23:8081,BANK09=http://bank-sim-hl:8081,BANK10=http://bank-sim-hl:8081,BANK11=http://bank-sim-hl:8081,BANK12=http://bank-sim-hl:8081
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN must be set}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 1GiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+    ports: ["38080:8080"]
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.32 }
+
+  # =================== HAProxy + Envoy per Site ===================
+  envoy-sg:
+    image: envoyproxy/envoy:v1.32-latest
+    volumes: ["./envoy/envoy-sg.yaml:/etc/envoy/envoy.yaml:ro"]
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.11 }
+
+  envoy-han:
+    image: envoyproxy/envoy:v1.32-latest
+    volumes: ["./envoy/envoy-han.yaml:/etc/envoy/envoy.yaml:ro"]
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.21 }
+
+  envoy-hl:
+    image: envoyproxy/envoy:v1.32-latest
+    volumes: ["./envoy/envoy-hl.yaml:/etc/envoy/envoy.yaml:ro"]
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.31 }
+
+  haproxy-sg:
+    image: haproxy:3.0-alpine
+    depends_on: [envoy-sg, pu-sg]
+    volumes: ["./haproxy/haproxy-sg.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["8080:8080"]
+    networks:
+      net-sg: {}
+      net-mesh: { ipv4_address: 172.30.0.10 }
+
+  haproxy-han:
+    image: haproxy:3.0-alpine
+    depends_on: [envoy-han, pu-han]
+    volumes: ["./haproxy/haproxy-han.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["18081:8080"]
+    networks:
+      net-han: {}
+      net-mesh: { ipv4_address: 172.30.0.20 }
+
+  haproxy-hl:
+    image: haproxy:3.0-alpine
+    depends_on: [envoy-hl, pu-hl]
+    volumes: ["./haproxy/haproxy-hl.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["28081:8080"]
+    networks:
+      net-hl: {}
+      net-mesh: { ipv4_address: 172.30.0.30 }
+
+  # =================== Aux Services: URCS, Lag Probes, Loadgen ===================
+  urcs-sim:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: urcs-sim } }
+    depends_on: [pg-urcs, kafka-sg]
+    environment:
+      POSTGRES_DSN: postgres://urcs:${POSTGRES_PASSWORD}@pg-urcs:5432/urcs?sslmode=disable
+      KAFKA_BOOTSTRAP: kafka-sg:9092
+      GOMEMLIMIT: 256MiB
+    networks: [net-sg]
+
+  lag-probe-sg:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: lag-probe } }
+    depends_on: [keydb-sg, kafka-sg]
+    environment:
+      DC_ID: dc-sg
+      PEER_DCS: dc-han,dc-hl
+      KEYDB_URL: redis://keydb-sg:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-sg:9092
+      GOMEMLIMIT: 256MiB
+    networks: [net-sg]
+
+  lag-probe-han:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: lag-probe } }
+    depends_on: [keydb-han, kafka-han]
+    environment:
+      DC_ID: dc-han
+      PEER_DCS: dc-sg,dc-hl
+      KEYDB_URL: redis://keydb-han:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-han:9092
+      GOMEMLIMIT: 256MiB
+    networks: [net-han]
+
+  lag-probe-hl:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: lag-probe } }
+    depends_on: [keydb-hl, kafka-hl]
+    environment:
+      DC_ID: dc-hl
+      PEER_DCS: dc-sg,dc-han
+      KEYDB_URL: redis://keydb-hl:6379
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka-hl:9092
+      GOMEMLIMIT: 256MiB
+    networks: [net-hl]
+
+  loadgen-sg:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: loadgen-agent } }
+    depends_on: [haproxy-sg]
+    environment:
+      DC_ID: dc-sg
+      AGENT_ID: ag-sg
+      TARGET_URL: http://haproxy-sg:8080/v1/pay
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      OUTPUT_DIR: /runs
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 512MiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+      - ../../runs:/runs
+    ports: ["18085:8085"]
+    networks: [net-sg]
+
+  loadgen-han:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: loadgen-agent } }
+    depends_on: [haproxy-han]
+    environment:
+      DC_ID: dc-han
+      AGENT_ID: ag-han
+      TARGET_URL: http://haproxy-han:8080/v1/pay
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      OUTPUT_DIR: /runs
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 512MiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+      - ../../runs:/runs
+    ports: ["28085:8085"]
+    networks: [net-han]
+
+  loadgen-hl:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: loadgen-agent } }
+    depends_on: [haproxy-hl]
+    environment:
+      DC_ID: dc-hl
+      AGENT_ID: ag-hl
+      TARGET_URL: http://haproxy-hl:8080/v1/pay
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      OUTPUT_DIR: /runs
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4317
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      GOMEMLIMIT: 512MiB
+    volumes:
+      - ../config/home_dc_map.yaml:/etc/upi/home_dc_map.yaml:ro
+      - ../../runs:/runs
+    ports: ["38085:8085"]
+    networks: [net-hl]
+
+  # =================== tc netem Sidecars (12.5ms each way => 25ms RTT) ===================
+  netem-keydb-sg:     { <<: *netem-base, network_mode: "service:keydb-sg", depends_on: [keydb-sg] }
+  netem-keydb-han:    { <<: *netem-base, network_mode: "service:keydb-han", depends_on: [keydb-han] }
+  netem-keydb-hl:     { <<: *netem-base, network_mode: "service:keydb-hl", depends_on: [keydb-hl] }
+  netem-kafka-sg:     { <<: *netem-base, network_mode: "service:kafka-sg", depends_on: [kafka-sg] }
+  netem-kafka-han:    { <<: *netem-base, network_mode: "service:kafka-han", depends_on: [kafka-han] }
+  netem-kafka-hl:     { <<: *netem-base, network_mode: "service:kafka-hl", depends_on: [kafka-hl] }
+  netem-mm2-sg:       { <<: *netem-base, network_mode: "service:mm2-sg", depends_on: [mm2-sg] }
+  netem-mm2-han:      { <<: *netem-base, network_mode: "service:mm2-han", depends_on: [mm2-han] }
+  netem-mm2-hl:       { <<: *netem-base, network_mode: "service:mm2-hl", depends_on: [mm2-hl] }
+  netem-cass-sg:      { <<: *netem-base, network_mode: "service:cassandra-sg", depends_on: [cassandra-sg] }
+  netem-cass-han:     { <<: *netem-base, network_mode: "service:cassandra-han", depends_on: [cassandra-han] }
+  netem-cass-hl:      { <<: *netem-base, network_mode: "service:cassandra-hl", depends_on: [cassandra-hl] }
+  netem-zk-1:         { <<: *netem-base, network_mode: "service:zk-1", depends_on: [zk-1] }
+  netem-zk-2:         { <<: *netem-base, network_mode: "service:zk-2", depends_on: [zk-2] }
+  netem-zk-3:         { <<: *netem-base, network_mode: "service:zk-3", depends_on: [zk-3] }
+  netem-envoy-sg:     { <<: *netem-base, network_mode: "service:envoy-sg", depends_on: [envoy-sg] }
+  netem-envoy-han:    { <<: *netem-base, network_mode: "service:envoy-han", depends_on: [envoy-han] }
+  netem-envoy-hl:     { <<: *netem-base, network_mode: "service:envoy-hl", depends_on: [envoy-hl] }
+  netem-haproxy-sg:   { <<: *netem-base, network_mode: "service:haproxy-sg", depends_on: [haproxy-sg] }
+  netem-haproxy-han:  { <<: *netem-base, network_mode: "service:haproxy-han", depends_on: [haproxy-han] }
+  netem-haproxy-hl:   { <<: *netem-base, network_mode: "service:haproxy-hl", depends_on: [haproxy-hl] }
+  netem-pu-sg:        { <<: *netem-base, network_mode: "service:pu-sg", depends_on: [pu-sg] }
+  netem-pu-han:       { <<: *netem-base, network_mode: "service:pu-han", depends_on: [pu-han] }
+  netem-pu-hl:        { <<: *netem-base, network_mode: "service:pu-hl", depends_on: [pu-hl] }
+  netem-bank-sg:      { <<: *netem-base, network_mode: "service:bank-sim-sg", depends_on: [bank-sim-sg] }
+  netem-bank-han:     { <<: *netem-base, network_mode: "service:bank-sim-han", depends_on: [bank-sim-han] }
+  netem-bank-hl:      { <<: *netem-base, network_mode: "service:bank-sim-hl", depends_on: [bank-sim-hl] }
+
+  # =================== Observability (Underlay across sites) ===================
+  tempo:
+    image: grafana/tempo:2.7.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["./tempo/tempo.yaml:/etc/tempo.yaml:ro"]
+    ports: ["3200:3200", "4317:4317"]
+    networks: [net-sg, net-han, net-hl]
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+    networks: [net-sg, net-han, net-hl]
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    depends_on: [prometheus, tempo]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    networks: [net-sg]
+
+  # =================== Control / Verifier Container ===================
+  ctl:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { SERVICE: ctl } }
+    profiles: ["tools"]
+    environment:
+      HOME_DC_MAP_FILE: /etc/upi/home_dc_map.yaml
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+      KEYDB_URLS: dc-sg=redis://keydb-sg:6379,dc-han=redis://keydb-han:6379,dc-hl=redis://keydb-hl:6379
+      ZK_CONNECT: zk-1:2181,zk-2:2181,zk-3:2181
+      CASSANDRA_CONTACT_POINTS: 172.30.1.16
+      KAFKA_BOOTSTRAP: kafka-sg:9092
+      PU_URLS: http://pu-sg:8080,http://pu-han:8080,http://pu-hl:8080
+      LOADGEN_URLS: http://loadgen-sg:8085,http://loadgen-han:8085,http://loadgen-hl:8085
+      URCS_POSTGRES_DSN: postgres://urcs:${POSTGRES_PASSWORD}@pg-urcs:5432/urcs?sslmode=disable
+      BANK_PG_DSNS: BANK01=postgres://bank:${POSTGRES_PASSWORD}@pg-sg:5432/bank_sg?sslmode=disable,BANK02=postgres://bank:${POSTGRES_PASSWORD}@pg-sg:5432/bank_sg?sslmode=disable,BANK03=postgres://bank:${POSTGRES_PASSWORD}@pg-sg:5432/bank_sg?sslmode=disable,BANK04=postgres://bank:${POSTGRES_PASSWORD}@pg-sg:5432/bank_sg?sslmode=disable,BANK05=postgres://bank:${POSTGRES_PASSWORD}@pg-han:5432/bank_han?sslmode=disable,BANK06=postgres://bank:${POSTGRES_PASSWORD}@pg-han:5432/bank_han?sslmode=disable,BANK07=postgres://bank:${POSTGRES_PASSWORD}@pg-han:5432/bank_han?sslmode=disable,BANK08=postgres://bank:${POSTGRES_PASSWORD}@pg-han:5432/bank_han?sslmode=disable,BANK09=postgres://bank:${POSTGRES_PASSWORD}@pg-hl:5432/bank_hl?sslmode=disable,BANK10=postgres://bank:${POSTGRES_PASSWORD}@pg-hl:5432/bank_hl?sslmode=disable,BANK11=postgres://bank:${POSTGRES_PASSWORD}@pg-hl:5432/bank_hl?sslmode=disable,BANK12=postgres://bank:${POSTGRES_PASSWORD}@pg-hl:5432/bank_hl?sslmode=disable
+    volumes:
+      - ../config:/etc/upi:ro
+      - ../../runs:/runs
+    networks: [net-sg, net-han, net-hl]

@@ -1,0 +1,50 @@
+# {{ ansible_managed }}
+services:
+  kafka:
+    image: {{ images.kafka }}
+    container_name: kafka
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: "{{ kafka_cluster_ids[site] }}"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://{{ overlay_ip }}:{{ ports.kafka }},CONTROLLER://127.0.0.1:{{ ports.kafka_controller }}
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://{{ overlay_ip }}:{{ ports.kafka }}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:{{ ports.kafka_controller }}
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_HEAP_OPTS: "-Xms{{ kafka_heap }} -Xmx{{ kafka_heap }}"
+    volumes:
+      - {{ kafka_data_dir }}:/var/lib/kafka/data
+    cpus: 4
+    cpu_shares: 1024
+    mem_limit: 4g
+    ulimits:
+      nofile: 100000
+
+  mm2:
+    image: {{ images.kafka }}
+    container_name: mm2
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["/opt/kafka/bin/connect-mirror-maker.sh", "/etc/mm2/mm2.properties", "--clusters", "{{ site }}"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms{{ mm2_heap }} -Xmx{{ mm2_heap }}"
+    volumes:
+      - {{ kafka_dir }}/mm2.properties:/etc/mm2/mm2.properties:ro
+    cpus: 2
+    cpu_shares: 512
+    mem_limit: 2g
+    depends_on: [kafka]

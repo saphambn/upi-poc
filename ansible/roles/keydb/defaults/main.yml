@@ -1,0 +1,6 @@
+keydb_dir: /opt/poc/keydb
+keydb_data_dir: /var/lib/poc/keydb      # đĩa gốc; AOF
+keydb_maxmemory: 4gb
+keydb_server_threads: 4
+keydb_appendfsync: everysec             # "always" cho kịch bản RPO
+keydb_uid: 999

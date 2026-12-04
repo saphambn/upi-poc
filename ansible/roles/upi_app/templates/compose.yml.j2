@@ -1,0 +1,61 @@
+# {{ ansible_managed }}
+# Image {{ upi_image }}:{{ upi_tag }} build từ source tại {{ upi_dir }}/src
+x-app: &app
+  image: {{ upi_image }}:{{ upi_tag }}
+  network_mode: host
+  restart: unless-stopped
+  init: true
+  pull_policy: never
+  volumes:
+    - {{ upi_dir }}/config:/etc/upi:ro
+  logging:
+    driver: json-file
+    options: { max-size: 50m, max-file: "3" }
+
+services:
+  pu:
+    <<: *app
+    container_name: upi-pu
+    entrypoint: ["/usr/local/bin/pu-service"]
+    env_file: [{{ upi_dir }}/env/pu.env]
+    cpu_shares: 2048
+    ulimits:
+      nofile: 100000
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:{{ ports.pu }}/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  bank-sim:
+    <<: *app
+    container_name: upi-bank-sim
+    entrypoint: ["/usr/local/bin/bank-sim"]
+    env_file: [{{ upi_dir }}/env/bank-sim.env]
+    ulimits:
+      nofile: 100000
+
+  lag-probe:
+    <<: *app
+    container_name: upi-lag-probe
+    entrypoint: ["/usr/local/bin/lag-probe"]
+    env_file: [{{ upi_dir }}/env/lag-probe.env]
+
+  loadgen:
+    <<: *app
+    container_name: upi-loadgen
+    entrypoint: ["/usr/local/bin/loadgen-agent"]
+    env_file: [{{ upi_dir }}/env/loadgen.env]
+    volumes:
+      - {{ upi_dir }}/config:/etc/upi:ro
+      - {{ upi_runs_dir }}:/runs
+    ulimits:
+      nofile: 100000
+{% if upi_is_control %}
+
+  urcs:
+    <<: *app
+    container_name: upi-urcs
+    entrypoint: ["/usr/local/bin/urcs-sim"]
+    env_file: [{{ upi_dir }}/env/urcs.env]
+{% endif %}

@@ -1,0 +1,8 @@
+\set ON_ERROR_STOP on
+{% for owner in postgres_databases | map(attribute='owner') | unique %}
+SELECT 'CREATE ROLE {{ owner }} LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ owner }}')\gexec
+ALTER ROLE {{ owner }} WITH LOGIN PASSWORD '{{ poc_secrets.postgres_password }}';
+{% endfor %}
+{% for db in postgres_databases %}
+SELECT 'CREATE DATABASE {{ db.name }} OWNER {{ db.owner }}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ db.name }}')\gexec
+{% endfor %}

@@ -1,0 +1,15 @@
+# Tầng gateway trên 3 VM app và tầng quan sát trên cả 6 VM.
+- name: Secrets
+  hosts: sjc_poc
+  tags: [always]
+  roles: [secrets]
+
+- name: HAProxy + Envoy
+  hosts: app
+  roles:
+    - { role: haproxy_envoy, tags: [gateway] }
+
+- name: Monitoring (exporters mọi VM; Prometheus + Grafana trên app-sg)
+  hosts: sjc_poc
+  roles:
+    - { role: monitoring, tags: [monitoring] }

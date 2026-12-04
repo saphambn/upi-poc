@@ -1,0 +1,33 @@
+# upi-ctl dùng tag current; lỗi ở đây nghĩa là image của source hiện tại chưa build (chạy thêm -t build)
+- name: Tag current
+  ansible.builtin.command: docker tag {{ upi_image }}:{{ upi_tag }} {{ upi_image }}:current
+  changed_when: false
+
+- name: Config (home_dc_map, scenarios) từ source
+  ansible.builtin.copy:
+    src: "{{ upi_dir }}/src/deploy/config/"
+    dest: "{{ upi_dir }}/config/"
+    remote_src: true
+    mode: u=rwX,go=rX
+    directory_mode: "0755"
+
+- name: Env files (chứa secret)
+  ansible.builtin.template:
+    src: service.env.j2
+    dest: "{{ upi_dir }}/env/{{ item }}.env"
+    mode: "0600"
+  loop: "{{ upi_services }}"
+  no_log: true
+
+- name: Compose
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ upi_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Lệnh upi-ctl
+  ansible.builtin.template:
+    src: upi-ctl.j2
+    dest: /usr/local/bin/upi-ctl
+    mode: "0755"
+  when: upi_is_control

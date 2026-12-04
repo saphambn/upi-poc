@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# latency-profile: đặt độ trễ (netem) và phân vùng (iptables) giữa các site giả lập của PoC.
+#
+#   latency-profile apply L0|L1|L2|L3        đặt netem trên mọi wg-<site>
+#   latency-profile partition SITE[,SITE]    cắt WireGuard tới các site đó (thay thế danh sách cũ)
+#   latency-profile heal                     bỏ mọi phân vùng
+#   latency-profile spike SITE ADD_MS SEC    tăng thêm ADD_MS tới SITE trong SEC giây rồi trả về hồ sơ hiện tại
+#   latency-profile status
+set -euo pipefail
+
+CONF_DIR=${LATPROF_CONF_DIR:-/etc/latency-profile}
+PROFILES=$CONF_DIR/profiles.conf   # profile remote delay_ms jitter_ms loss_pct   (delay = một chiều)
+PEERS=$CONF_DIR/peers.conf         # remote iface wg_port_range underlay_ip...
+STATE_DIR=${LATPROF_STATE_DIR:-/var/lib/latency-profile}
+LIMIT=${NETEM_LIMIT:-100000}
+CHAIN=LATPROF
+
+die() { echo "latency-profile: $*" >&2; exit 1; }
+gt0() { awk -v v="$1" 'BEGIN{exit !(v+0>0)}'; }
+remotes() { awk '!/^[[:space:]]*(#|$)/{print $1}' "$PEERS"; }
+field() { awk -v r="$1" -v f="$2" '$1==r{print $f}' "$PEERS"; }
+peer_ips() { awk -v r="$1" '$1==r{for(i=4;i<=NF;i++)print $i}' "$PEERS"; }
+current() { cat "$STATE_DIR/profile" 2>/dev/null || echo L0; }
+
+[[ -r $PEERS ]] || die "missing $PEERS"
+mkdir -p "$STATE_DIR"
+
+netem_set() { # iface delay jitter loss
+  local iface=$1 d=$2 j=$3 l=$4 args
+  ip link show "$iface" >/dev/null 2>&1 || die "interface $iface not found"
+  args=(delay "${d}ms")
+  if gt0 "$j"; then args+=("${j}ms" distribution normal); fi
+  if gt0 "$l"; then args+=(loss "${l}%"); fi
+  tc qdisc replace dev "$iface" root netem "${args[@]}" limit "$LIMIT"
+  echo "  $iface: netem ${args[*]} limit $LIMIT"
+}
+
+netem_clear_iface() { tc qdisc del dev "$1" root 2>/dev/null || true; }
+
+apply() {
+  local p=$1 r line
+  if [[ $p == L0 ]]; then
+    for r in $(remotes); do netem_clear_iface "$(field "$r" 2)"; echo "  $(field "$r" 2): no netem"; done
+  else
+    grep -qE "^$p[[:space:]]" "$PROFILES" || die "unknown profile '$p'"
+    for r in $(remotes); do
+      line=$(awk -v p="$p" -v r="$r" '$1==p && $2==r' "$PROFILES")
+      [[ -n $line ]] || die "profile $p has no entry for site $r"
+      # shellcheck disable=SC2086
+      set -- $line
+      netem_set "$(field "$r" 2)" "$3" "$4" "$5"
+    done
+  fi
+  echo "$p" > "$STATE_DIR/profile"
+  echo "profile=$p"
+}
+
+fw_init() {
+  iptables -N "$CHAIN" 2>/dev/null || true
+  local hook
+  for hook in INPUT OUTPUT; do
+    iptables -C "$hook" -j "$CHAIN" 2>/dev/null || iptables -I "$hook" 1 -j "$CHAIN"
+  done
+}
+
+heal() {
+  iptables -F "$CHAIN" 2>/dev/null || true
+  : > "$STATE_DIR/partition"
+  echo "partition=none"
+}
+
+partition() {
+  local list=${1//,/ } r ip ports
+  [[ -n $list ]] || { heal; return; }
+  fw_init
+  iptables -F "$CHAIN"
+  for r in $list; do
+    ports=$(field "$r" 3); [[ -n $ports ]] || die "unknown site '$r'"
+    for ip in $(peer_ips "$r"); do
+      iptables -A "$CHAIN" -p udp -d "$ip" --dport "$ports" -m comment --comment "latprof-$r" -j DROP
+      iptables -A "$CHAIN" -p udp -s "$ip" --sport "$ports" -m comment --comment "latprof-$r" -j DROP
+    done
+  done
+  echo "$list" > "$STATE_DIR/partition"
+  echo "partition=$list"
+}
+
+spike() {
+  local r=$1 add=$2 secs=$3 p d=0 j=0 l=0 line iface
+  iface=$(field "$r" 2); [[ -n $iface ]] || die "unknown site '$r'"
+  p=$(current)
+  if [[ $p != L0 ]]; then
+    line=$(awk -v p="$p" -v r="$r" '$1==p && $2==r' "$PROFILES")
+    # shellcheck disable=SC2086
+    set -- $line; d=$3; j=$4; l=$5
+  fi
+  trap 'apply "$p" >/dev/null' EXIT INT TERM
+  netem_set "$iface" "$(awk -v a="$d" -v b="$add" 'BEGIN{print a+b}')" "$j" "$l"
+  sleep "$secs"
+  apply "$p" >/dev/null
+  trap - EXIT INT TERM
+  echo "spike done; restored profile=$p"
+}
+
+status() {
+  local r
+  echo "site_profile=$(current)"
+  echo "partition=$(cat "$STATE_DIR/partition" 2>/dev/null || true)"
+  for r in $(remotes); do tc qdisc show dev "$(field "$r" 2)" 2>/dev/null | sed "s/^/  /"; done
+  iptables -S "$CHAIN" 2>/dev/null | sed 's/^/  /' || true
+}
+
+case "${1:-}" in
+  apply)     [[ $# -eq 2 ]] || die "usage: apply PROFILE"; apply "$2" ;;
+  partition) [[ $# -eq 2 ]] || die "usage: partition SITE[,SITE]"; partition "$2" ;;
+  heal)      heal ;;
+  spike)     [[ $# -eq 4 ]] || die "usage: spike SITE ADD_MS SECONDS"; spike "$2" "$3" "$4" ;;
+  status)    status ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac

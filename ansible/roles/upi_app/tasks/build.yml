@@ -1,0 +1,47 @@
+- name: BuildKit (docker-buildx)
+  ansible.builtin.apt:
+    name: docker-buildx
+    state: present
+    lock_timeout: 300
+  timeout: 600
+
+- name: Dockerfile
+  ansible.builtin.copy:
+    src: Dockerfile
+    dest: "{{ upi_dir }}/Dockerfile"
+    mode: "0644"
+  register: upi_dockerfile
+
+- name: Image for this source already built?
+  ansible.builtin.command: docker image inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ upi_image }}:{{ upi_tag }}
+  register: upi_image_present
+  failed_when: false
+  changed_when: false
+
+- name: go vet + unit test (VM app đầu tiên)
+  ansible.builtin.command: >-
+    docker buildx build --progress=plain --target test
+    -f {{ upi_dir }}/Dockerfile
+    --build-arg GO_IMAGE={{ images.go_builder }}
+    {{ upi_dir }}/src
+  when:
+    - upi_run_tests | bool
+    - upi_image_present.rc != 0 or upi_dockerfile is changed
+    - inventory_hostname == ansible_play_hosts[0]
+  register: upi_test
+  async: 1800
+  poll: 15
+  changed_when: false
+
+- name: Build image
+  ansible.builtin.command: >-
+    docker buildx build --progress=plain --load
+    -f {{ upi_dir }}/Dockerfile
+    --build-arg GO_IMAGE={{ images.go_builder }}
+    --build-arg RUNTIME_IMAGE={{ images.app_runtime }}
+    --build-arg BINARIES="{{ upi_binaries | join(' ') }}"
+    -t {{ upi_image }}:{{ upi_tag }}
+    {{ upi_dir }}/src
+  when: upi_image_present.rc != 0 or upi_dockerfile is changed
+  async: 1800
+  poll: 15

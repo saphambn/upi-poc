@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://{{ underlay_ip }}:{{ ports.prometheus }}
+    isDefault: true
+    jsonData: { timeInterval: 5s }

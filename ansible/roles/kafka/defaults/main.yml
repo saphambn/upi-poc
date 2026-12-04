@@ -1,0 +1,18 @@
+kafka_dir: /opt/poc/kafka
+kafka_data_dir: /data/kafka           # volume riêng
+kafka_heap: 2g
+mm2_heap: 1g
+# Mỗi site một cluster KRaft 1 node (RF=1 trong site); cluster id cố định theo site
+kafka_cluster_ids:
+  sg: 3Nv2bYdQSZ2l7yT0V1x9aw
+  han: Qm8pR4tKTz6c0wF2b5Hn1A
+  hl: x7KcL2pdS9aW4eR1mT6vQg
+kafka_topics:
+  - { name: txn.completed, partitions: 12 }
+  - { name: credit.events, partitions: 12 }
+  - { name: probe.lag, partitions: 3 }
+# Luồng MM2 (chạy ở site đích): txn.completed mọi site -> sg; credit.events, probe.lag mọi site -> mọi site
+mm2_topics_to:
+  sg: [txn.completed, credit.events, probe.lag]
+  han: [credit.events, probe.lag]
+  hl: [credit.events, probe.lag]

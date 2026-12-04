@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+services:
+  keydb:
+    image: {{ images.keydb }}
+    container_name: keydb
+    network_mode: host
+    restart: unless-stopped
+    command: ["keydb-server", "/etc/keydb/keydb.conf"]
+    volumes:
+      - {{ keydb_dir }}/keydb.conf:/etc/keydb/keydb.conf:ro
+      - {{ keydb_data_dir }}:/data
+    cpu_shares: 4096
+    mem_limit: 9g
+    ulimits:
+      nofile: 100000

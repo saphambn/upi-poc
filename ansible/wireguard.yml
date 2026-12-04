@@ -1,0 +1,4 @@
+# Dựng mesh WireGuard: mỗi VM một interface wg-<site> cho mỗi site đầu xa.
+- name: WireGuard mesh between simulated sites
+  hosts: sjc_poc
+  roles: [wireguard]

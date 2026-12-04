@@ -1,0 +1,90 @@
+- name: Compute remote sites of this host
+  ansible.builtin.set_fact:
+    wg_remote_sites: "{{ sites | difference([site]) }}"
+    wg_site_siblings: >-
+      {{ groups['sjc_poc'] | map('extract', hostvars)
+         | selectattr('site', 'equalto', site)
+         | rejectattr('inventory_hostname', 'equalto', inventory_hostname)
+         | map(attribute='inventory_hostname') | list }}
+
+- name: Install WireGuard tools (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: [wireguard-tools, iproute2]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 300
+  timeout: 900
+  when: ansible_os_family == 'Debian'
+
+- name: Install WireGuard tools (RHEL/Rocky)
+  ansible.builtin.dnf:
+    name: [wireguard-tools, iproute]
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Ensure key directory
+  ansible.builtin.file:
+    path: "{{ wg_key_dir }}"
+    state: directory
+    mode: "0700"
+
+# Private key sinh trên VM, không đi qua control node hay repo.
+- name: Generate private key if missing
+  ansible.builtin.shell: |
+    set -e
+    umask 077
+    wg genkey > {{ wg_key_dir }}/private.key
+  args:
+    creates: "{{ wg_key_dir }}/private.key"
+
+- name: Read public key
+  ansible.builtin.shell: wg pubkey < {{ wg_key_dir }}/private.key
+  register: wg_pub
+  changed_when: false
+
+- name: Publish public key as fact
+  ansible.builtin.set_fact:
+    wg_public_key: "{{ wg_pub.stdout | trim }}"
+
+- name: Install overlay helper (dummy interface + intra-site routes)
+  ansible.builtin.template:
+    src: poc-overlay.sh.j2
+    dest: /usr/local/sbin/poc-overlay
+    mode: "0755"
+  register: overlay_script
+
+- name: Install overlay systemd unit
+  ansible.builtin.template:
+    src: poc-overlay.service.j2
+    dest: /etc/systemd/system/poc-overlay.service
+    mode: "0644"
+
+- name: Enable and start overlay unit
+  ansible.builtin.systemd_service:
+    name: poc-overlay
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Không restart unit (ExecStop xóa ovl0 làm hỏng route của wg); "up" idempotent.
+- name: Re-apply overlay address and routes after change
+  ansible.builtin.command: /usr/local/sbin/poc-overlay up
+  when: overlay_script is changed
+
+- name: Render one WireGuard interface per remote site
+  ansible.builtin.template:
+    src: wg.conf.j2
+    dest: "{{ wg_key_dir }}/wg-{{ item }}.conf"
+    mode: "0600"
+  loop: "{{ wg_remote_sites }}"
+  vars:
+    remote: "{{ item }}"
+  notify: Restart wireguard interfaces
+
+- name: Enable WireGuard interfaces
+  ansible.builtin.systemd_service:
+    name: "wg-quick@wg-{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ wg_remote_sites }}"

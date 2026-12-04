@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+services:
+  postgres:
+    image: {{ images.postgres }}
+    container_name: postgres
+    network_mode: host
+    restart: unless-stopped
+    env_file: [{{ postgres_dir }}/postgres.env]
+    command:
+      - postgres
+      - -c
+      - listen_addresses={{ postgres_listen }}
+      - -c
+      - port={{ ports.postgres }}
+      - -c
+      - max_connections={{ postgres_max_connections }}
+      - -c
+      - shared_buffers={{ postgres_shared_buffers }}
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - {{ postgres_data_dir }}:/var/lib/postgresql/data
+    shm_size: 256m
+    mem_limit: {{ postgres_mem_limit }}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

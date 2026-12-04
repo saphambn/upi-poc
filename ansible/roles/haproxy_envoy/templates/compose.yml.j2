@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+services:
+  haproxy:
+    image: {{ images.haproxy }}
+    container_name: haproxy
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - {{ gw_dir }}/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    cpus: 1
+    ulimits:
+      nofile: 100000
+
+  envoy:
+    image: {{ images.envoy }}
+    container_name: envoy
+    network_mode: host
+    restart: unless-stopped
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - {{ gw_dir }}/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    cpus: 1
+    ulimits:
+      nofile: 100000

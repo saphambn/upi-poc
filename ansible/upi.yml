@@ -1,0 +1,18 @@
+# App upi-poc-sim trên 3 VM app: PostgreSQL, đồng bộ source, build image trên từng VM, ctl init (một lần), chạy.
+#   ansible-playbook upi.yml                    # toàn bộ
+#   ansible-playbook upi.yml -t build,deploy     # chỉ app (sau khi sửa code)
+#   ansible-playbook upi.yml -t postgres
+#   ansible-playbook upi.yml -e upi_force_init=true   # chạy lại ctl init (ghi đè cap/epoch KeyDB)
+- name: Secrets
+  hosts: sjc_poc
+  tags: [always]
+  roles: [secrets]
+
+- name: PostgreSQL (bank-sim tại home site, URCS trên upi_control_host)
+  hosts: app
+  roles:
+    - { role: postgres, tags: [postgres] }
+
+- name: upi-poc-sim (sync, build, config, init, start)
+  hosts: app
+  roles: [upi_app]

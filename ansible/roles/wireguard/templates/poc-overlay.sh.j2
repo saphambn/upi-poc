@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# IP overlay {{ overlay_ip }} trên dummy interface; VM cùng site đi thẳng qua underlay (không netem).
+set -euo pipefail
+IF={{ overlay_dummy_if }}
+case "${1:-up}" in
+  up)
+    ip link show "$IF" >/dev/null 2>&1 || ip link add "$IF" type dummy
+    ip addr replace {{ overlay_ip }}/32 dev "$IF"
+    ip link set "$IF" up
+{% for h in wg_site_siblings %}
+    ip route replace {{ hostvars[h].overlay_ip }}/32 via {{ hostvars[h].underlay_ip }} src {{ overlay_ip }}   # {{ h }}
+{% endfor %}
+    ;;
+  down)
+{% for h in wg_site_siblings %}
+    ip route del {{ hostvars[h].overlay_ip }}/32 2>/dev/null || true
+{% endfor %}
+    ip link del "$IF" 2>/dev/null || true
+    ;;
+  *) echo "usage: $0 up|down" >&2; exit 2 ;;
+esac

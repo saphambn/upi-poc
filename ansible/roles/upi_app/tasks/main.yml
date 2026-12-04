@@ -1,0 +1,12 @@
+# sync luôn chạy (tính tag image từ source); build chỉ khi image tag đó chưa có trên VM.
+- ansible.builtin.import_tasks: sync.yml
+  tags: [always]
+- ansible.builtin.import_tasks: build.yml
+  tags: [build]
+- ansible.builtin.import_tasks: config.yml
+  tags: [deploy]
+- ansible.builtin.import_tasks: init.yml
+  when: upi_is_control | bool
+  tags: [deploy, init]
+- ansible.builtin.import_tasks: start.yml
+  tags: [deploy]

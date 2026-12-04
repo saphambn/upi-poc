@@ -1,0 +1,10 @@
+# Hồ sơ netem: L0 | L1 | L2 | L3 (định nghĩa trong inventory/group_vars/all.yml)
+latency_profile: L0
+# L4 - phân vùng. Chọn một trong hai (để trống = không phân vùng):
+#   partition_site: han           -> cô lập trọn site han (T7)
+#   partition_pairs: "sg-han"     -> chỉ cắt các cặp liệt kê, cách nhau bởi dấu phẩy (T8)
+partition_site: ""
+partition_pairs: ""
+# Ghi annotation lên Grafana nếu đặt URL; token lấy từ biến môi trường GRAFANA_TOKEN.
+grafana_url: ""
+latency_event_log: "{{ playbook_dir }}/runs/latency-events.log"

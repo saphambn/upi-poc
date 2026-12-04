@@ -1,0 +1,28 @@
+- name: KeyDB directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ keydb_uid }}"
+    mode: "0750"
+  loop: ["{{ keydb_dir }}", "{{ keydb_data_dir }}"]
+
+- name: KeyDB config (chứa mật khẩu, chỉ uid keydb đọc được)
+  ansible.builtin.template:
+    src: keydb.conf.j2
+    dest: "{{ keydb_dir }}/keydb.conf"
+    owner: "{{ keydb_uid }}"
+    mode: "0600"
+  register: keydb_conf
+  no_log: true
+
+- name: KeyDB compose
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ keydb_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Start KeyDB
+  community.docker.docker_compose_v2:
+    project_src: "{{ keydb_dir }}"
+    pull: missing
+    recreate: "{{ 'always' if keydb_conf is changed else 'auto' }}"

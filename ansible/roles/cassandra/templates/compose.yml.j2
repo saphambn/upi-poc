@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+services:
+  cassandra:
+    image: {{ images.cassandra }}
+    container_name: cassandra
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      CASSANDRA_CLUSTER_NAME: "{{ cassandra_cluster_name }}"
+      CASSANDRA_DC: "dc_{{ site }}"
+      CASSANDRA_RACK: rack1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_SEEDS: "{{ cassandra_seed_hosts | map('extract', hostvars, 'overlay_ip') | join(',') }}"
+      CASSANDRA_LISTEN_ADDRESS: "{{ overlay_ip }}"
+      CASSANDRA_BROADCAST_ADDRESS: "{{ overlay_ip }}"
+      CASSANDRA_RPC_ADDRESS: 0.0.0.0
+      CASSANDRA_BROADCAST_RPC_ADDRESS: "{{ overlay_ip }}"
+      MAX_HEAP_SIZE: "{{ cassandra_max_heap }}"
+      HEAP_NEWSIZE: "{{ cassandra_new_heap }}"
+    volumes:
+      - {{ cassandra_data_dir }}:/var/lib/cassandra
+      - {{ cassandra_dir }}/schema.cql:/schema.cql:ro
+    cpus: 6
+    cpu_shares: 1024
+    mem_limit: 10g
+    ulimits:
+      nofile: 100000
+      memlock: -1

@@ -1,0 +1,7 @@
+cassandra_dir: /opt/poc/cassandra
+cassandra_data_dir: /data/cassandra    # volume riêng
+cassandra_cluster_name: upi-poc
+cassandra_max_heap: 6G
+cassandra_new_heap: 1200M
+cassandra_seed_hosts: [data-sg, data-han]
+cassandra_schema_host: data-sg

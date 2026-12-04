@@ -1,0 +1,2 @@
+"ansible_ssh_common_args": "-o ProxyJump=ubuntu@65.17.193.223 -o StrictHostKeyChecking=accept-new"
+"ansible_user": "ubuntu"

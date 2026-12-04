@@ -1,0 +1,79 @@
+- name: Start app
+  community.docker.docker_compose_v2:
+    project_src: "{{ upi_dir }}"
+    pull: never
+    remove_orphans: true
+  register: upi_up
+
+- name: PU healthy
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.pu }}/actuator/health"
+    return_content: true
+  register: upi_pu_health
+  until: upi_pu_health.status == 200
+  retries: 30
+  delay: 5
+
+# Chỉ cảnh báo: sau takeover, owner có thể khác home DC
+- name: PU sở hữu ngân hàng của site
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.pu }}/admin/v1/ownership"
+    headers:
+      Authorization: "Bearer {{ poc_secrets.admin_token }}"
+    return_content: true
+  register: upi_own
+  until: >-
+    upi_own.status == 200 and upi_own.json.fencing | default('') | lower is search('active')
+    and (upi_own.json.banks | selectattr('ownedByMe') | map(attribute='bank') | list | sort) == upi_site_banks
+  retries: 12
+  delay: 5
+  failed_when: false
+  no_log: true
+
+- name: Ownership
+  ansible.builtin.debug:
+    msg: >-
+      {{ upi_dc }} fencing={{ upi_own.json.fencing | default('?') }} leader={{ upi_own.json.leader | default('?') }}
+      owned={{ upi_own.json.banks | default([]) | selectattr('ownedByMe') | map(attribute='bank') | join(',') }}
+      (mong đợi {{ upi_site_banks | join(',') }})
+
+- name: Qua HAProxy (internal, overlay) tới PU
+  ansible.builtin.uri:
+    url: "http://{{ underlay_ip }}:{{ ports.haproxy_stats }}/stats;csv"
+    return_content: true
+  register: upi_haproxy
+  until: upi_haproxy.content is search('be_pu,pu,.*,UP,')
+  retries: 20
+  delay: 3
+
+- name: Dịch vụ phụ trả lời
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item }}/actuator/prometheus"
+  loop: "{{ [ports.lag_probe, ports.loadgen] + ([ports.urcs] if upi_is_control else []) }}"
+  register: upi_aux
+  until: upi_aux.status == 200
+  retries: 20
+  delay: 3
+
+- name: Hành vi bank-sim cho ngân hàng của site
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ports.bank_sim }}/admin/behavior/{{ item }}"
+    method: PUT
+    body_format: json
+    body: "{{ upi_bank_behavior_defaults | combine(upi_bank_behavior) }}"
+    status_code: [200, 204]
+  loop: "{{ upi_site_banks }}"
+  register: upi_bank_beh
+  until: upi_bank_beh is succeeded
+  retries: 10
+  delay: 3
+  changed_when: false
+
+- name: Xóa image app cũ
+  ansible.builtin.shell: |
+    {% raw %}docker images {% endraw %}{{ upi_image }}{% raw %} --format '{{.Tag}}'{% endraw %} \
+      | grep -vx -e current -e '{{ upi_tag }}' -e '<none>' \
+      | xargs -r -I{} docker rmi {{ upi_image }}:{} 
+    docker image prune -f >/dev/null
+  register: upi_prune
+  changed_when: upi_prune.stdout | length > 0

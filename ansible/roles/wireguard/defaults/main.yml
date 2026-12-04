@@ -1,0 +1,2 @@
+wg_key_dir: /etc/wireguard
+overlay_dummy_if: ovl0

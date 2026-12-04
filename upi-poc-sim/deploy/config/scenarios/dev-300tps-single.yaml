@@ -1,0 +1,18 @@
+scenario: DEV-SW
+runId: dev-single-writer-300tps
+mode: single-writer
+tpsPerAgent: 100
+rampSeconds: 15
+durationSeconds: 600
+banks:
+  distribution: zipf
+  zipfS: 1.1
+crossHomeRatio: 0.70
+duplicateRetryRatio: 0.05
+duplicateDelayMs: 200
+amountMinor:
+  min: 10000
+  max: 5000000
+requestTimeoutMs: 6000
+maxInFlight: 1000
+pspId: PSP01

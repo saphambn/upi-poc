@@ -1,0 +1,52 @@
+- name: Kafka directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: "{{ kafka_dir }}", owner: root }
+    - { path: "{{ kafka_data_dir }}", owner: "1000" }
+
+- name: Kafka compose and MM2 config
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ kafka_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [compose.yml, mm2.properties]
+  register: kafka_files
+
+- name: Start Kafka broker
+  community.docker.docker_compose_v2:
+    project_src: "{{ kafka_dir }}"
+    services: [kafka]
+    pull: missing
+
+- name: Wait for Kafka listener
+  ansible.builtin.wait_for:
+    host: "{{ overlay_ip }}"
+    port: "{{ ports.kafka }}"
+    timeout: 120
+
+- name: Create topics
+  ansible.builtin.command: >-
+    docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server {{ overlay_ip }}:{{ ports.kafka }}
+    --create --if-not-exists --topic {{ item.name }} --partitions {{ item.partitions }} --replication-factor 1
+  loop: "{{ kafka_topics }}"
+  register: topic_out
+  changed_when: "'Created topic' in topic_out.stdout"
+
+# MM2 chỉ khởi động khi cả 3 broker đã chạy (play chạy song song trên 3 site)
+- name: Wait for every site's broker (qua overlay)
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].overlay_ip }}"
+    port: "{{ ports.kafka }}"
+    timeout: 300
+  loop: "{{ groups['data'] }}"
+
+- name: Start MirrorMaker 2
+  community.docker.docker_compose_v2:
+    project_src: "{{ kafka_dir }}"
+    services: [mm2]
+    pull: missing
+    recreate: "{{ 'always' if kafka_files is changed else 'auto' }}"

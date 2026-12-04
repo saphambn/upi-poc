@@ -1,0 +1,76 @@
+- name: Install base packages (Docker từ Ubuntu archive, chrony, công cụ đo)
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2, docker-buildx, chrony, xfsprogs, jq, dnsutils, iperf3, netcat-openbsd, openssl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 300
+  timeout: 1200
+
+- name: Docker daemon config (log rotation)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {"log-driver": "json-file", "log-opts": {"max-size": "50m", "max-file": "3"}}
+  notify: Restart docker
+
+- name: Enable docker and chrony
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [docker, chrony]
+
+- name: Kernel settings for KeyDB / Cassandra / Kafka
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-poc.conf
+    reload: true
+  loop: "{{ base_sysctl | dict2items }}"
+
+- name: Disable transparent hugepages (KeyDB, Cassandra)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/disable-thp.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Disable transparent hugepages
+      Before=docker.service
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+      [Install]
+      WantedBy=multi-user.target
+
+- name: Enable disable-thp
+  ansible.builtin.systemd_service:
+    name: disable-thp
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Base directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/opt/poc, /etc/poc]
+
+- name: Format data volumes (chỉ VM data)
+  community.general.filesystem:
+    dev: "{{ item.dev }}"
+    fstype: xfs
+  loop: "{{ base_data_disks }}"
+  when: vm_role == 'data'
+
+- name: Mount data volumes
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    src: "{{ item.dev }}"
+    fstype: xfs
+    opts: defaults,noatime,nofail
+    state: mounted
+  loop: "{{ base_data_disks }}"
+  when: vm_role == 'data'

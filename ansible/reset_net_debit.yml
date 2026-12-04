@@ -1,0 +1,52 @@
+# Đưa net debit (nd:{bank}) của mọi ngân hàng về 0, tương đương một kỳ quyết toán. Chạy giữa các lượt test.
+# An toàn: chỉ làm khi không còn giao dịch đang xử lý (inflight:{bank} rỗng); script Lua kiểm tra và ghi
+# nguyên tử trên KeyDB data-sg, mesh active-replica nhân bản sang các site khác.
+#   ansible-playbook reset_net_debit.yml
+- name: Reset net debit
+  hosts: "{{ groups['data'] | first }}"
+  become: true
+  gather_facts: false
+  vars:
+    banks: "{{ home_dc_map | list | sort }}"
+    lua: |
+      for i, b in ipairs(ARGV) do
+        local n = redis.call('ZCARD', 'inflight:' .. b)
+        if n > 0 then return redis.error_reply('inflight:' .. b .. ' has ' .. n .. ' transactions; wait for drain') end
+      end
+      local before = {}
+      for i, b in ipairs(ARGV) do
+        table.insert(before, b .. '=' .. (redis.call('GET', 'nd:' .. b) or '0'))
+        redis.call('SET', 'nd:' .. b, '0')
+      end
+      return before
+  tasks:
+    - name: Script
+      ansible.builtin.copy:
+        dest: /tmp/reset_nd.lua
+        content: "{{ lua }}"
+        mode: "0644"
+
+    - name: Reset (abort if any transaction is in flight)
+      ansible.builtin.shell: |
+        set -e
+        docker cp /tmp/reset_nd.lua keydb:/tmp/reset_nd.lua
+        REDISCLI_AUTH=$(cat /etc/poc/secrets/keydb_password) docker exec -e REDISCLI_AUTH keydb \
+          keydb-cli -h 127.0.0.1 --no-raw --eval /tmp/reset_nd.lua , {{ banks | join(' ') }}
+      register: reset
+      failed_when: reset.rc != 0 or 'ERR' in reset.stdout
+
+    - name: Giá trị trước khi reset
+      ansible.builtin.debug:
+        msg: "{{ reset.stdout_lines }}"
+
+    - name: Mọi site thấy nd = 0
+      ansible.builtin.shell: |
+        REDISCLI_AUTH=$(cat /etc/poc/secrets/keydb_password) docker exec -e REDISCLI_AUTH keydb \
+          keydb-cli -h 127.0.0.1 MGET {{ banks | map('regex_replace', '^', 'nd:') | join(' ') }} | sort -u | tr '\n' ' '
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['data'] }}"
+      register: check
+      until: check.stdout | trim == '0'
+      retries: 10
+      delay: 1
+      changed_when: false

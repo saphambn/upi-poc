@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# remote  iface  wg_port_range  underlay_ip...
+{% for r in sites | difference([site]) %}
+{{ r }} wg-{{ r }} {{ wg_port_base }}:{{ wg_port_base + 9 }} {{ groups['sjc_poc'] | map('extract', hostvars) | selectattr('site', 'equalto', r) | map(attribute='underlay_ip') | join(' ') }}
+{% endfor %}

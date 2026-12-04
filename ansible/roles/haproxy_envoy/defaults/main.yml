@@ -1,0 +1,3 @@
+gw_dir: /opt/poc/gateway
+# Timeout route tới PU (PAY_SYNC_TIMEOUT_MS mặc định 5 s + biên WAN)
+gw_route_timeout: 10s

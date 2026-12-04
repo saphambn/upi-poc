@@ -1,0 +1,19 @@
+# Đợt tăng trễ của hồ sơ L3: cộng thêm spike_ms cho cặp spike_pair trong spike_seconds giây, rồi trả về hồ sơ hiện tại.
+#   ansible-playbook latency_spike.yml -e spike_pair=sg-hl
+# Gọi lặp lại từ script lượt chạy T9 để "xen" các đợt tăng.
+- name: Latency spike
+  hosts: sjc_poc
+  gather_facts: false
+  vars:
+    spike_pair: sg-han
+    spike_ms: 100
+    spike_seconds: 30
+  tasks:
+    - name: Spike toward the other end of the pair (both directions -> +spike_ms RTT x2 / 2 each side)
+      ansible.builtin.command: >-
+        /usr/local/sbin/latency-profile spike
+        {{ spike_pair.split('-') | difference([site]) | first }} {{ (spike_ms / 2) | round(1) }} {{ spike_seconds }}
+      when: site in spike_pair.split('-')
+      async: "{{ spike_seconds + 30 }}"
+      poll: 5
+      changed_when: true

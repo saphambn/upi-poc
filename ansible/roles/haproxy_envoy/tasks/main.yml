@@ -1,0 +1,28 @@
+- name: Gateway directory
+  ansible.builtin.file:
+    path: "{{ gw_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: HAProxy, Envoy config and compose
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ gw_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [haproxy.cfg, envoy.yaml, compose.yml]
+  register: gw_files
+
+- name: Validate HAProxy config
+  ansible.builtin.command: docker run --rm -v {{ gw_dir }}/haproxy.cfg:/c.cfg:ro {{ images.haproxy }} haproxy -c -f /c.cfg
+  changed_when: false
+
+# --mode validate không bind socket, nên chạy được khi Envoy đang chạy
+- name: Validate Envoy config
+  ansible.builtin.command: docker run --rm -v {{ gw_dir }}/envoy.yaml:/e.yaml:ro {{ images.envoy }} envoy --mode validate -c /e.yaml
+  changed_when: false
+
+- name: Start HAProxy and Envoy
+  community.docker.docker_compose_v2:
+    project_src: "{{ gw_dir }}"
+    pull: missing
+    recreate: "{{ 'always' if gw_files is changed else 'auto' }}"

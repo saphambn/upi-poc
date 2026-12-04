@@ -1,0 +1,69 @@
+{
+  "title": "02 - KeyDB & Kafka Replication Lag",
+  "uid": "upi-replication-lag",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "KeyDB One-Way Replication Lag p50 / p99 (ms)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(keydb_repl_lag_ms_bucket{method=\"oneway\"}[1m])) by (le, src, dst))",
+          "legendFormat": "{{src}}->{{dst}} p50"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(keydb_repl_lag_ms_bucket{method=\"oneway\"}[1m])) by (le, src, dst))",
+          "legendFormat": "{{src}}->{{dst}} p99"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "KeyDB Round-Trip Replication Lag p50 / p99 (ms)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(keydb_repl_lag_ms_bucket{method=\"rtt\"}[1m])) by (le, src, dst))",
+          "legendFormat": "{{src}}<->{{dst}} p50"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(keydb_repl_lag_ms_bucket{method=\"rtt\"}[1m])) by (le, src, dst))",
+          "legendFormat": "{{src}}<->{{dst}} p99"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Kafka MirrorMaker 2 Lag p50 / p99 (ms)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(kafka_mm2_lag_ms_bucket[1m])) by (le, src, dst))",
+          "legendFormat": "MM2 {{src}}->{{dst}} p99"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Outbox Lag & Credit Apply Lag",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "upi_outbox_lag",
+          "legendFormat": "outbox {{dc}}"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(upi_credit_apply_lag_seconds_bucket[1m])) by (le)) * 1000",
+          "legendFormat": "credit apply lag p99 (ms)"
+        }
+      ]
+    }
+  ]
+}

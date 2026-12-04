@@ -1,0 +1,45 @@
+{
+  "title": "05 - Failover, Epoch Fencing & Recovery",
+  "uid": "upi-failover-fencing",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Current Ownership Epoch by Bank & Owner DC",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "upi_ownership_epoch",
+          "legendFormat": "{{bank}} ({{owner_dc}})"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Fenced Requests Rate by Bank & Reason",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(upi_fenced_total[30s])) by (bank, reason)",
+          "legendFormat": "{{bank}} ({{reason}})"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Recovery Actions Rate",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(upi_recovery_actions_total[30s])) by (from_state, to_state)",
+          "legendFormat": "{{from_state}} -> {{to_state}}"
+        }
+      ]
+    }
+  ]
+}

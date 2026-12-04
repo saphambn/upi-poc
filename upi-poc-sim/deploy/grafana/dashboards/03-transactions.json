@@ -1,0 +1,85 @@
+{
+  "title": "03 - Transactions & Stage Latency",
+  "uid": "upi-transactions",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Transaction Rate (TPS) by Status & Mode",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(upi_txn_total[30s])) by (status, code, mode)",
+          "legendFormat": "{{mode}} {{status}}/{{code}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "PU Transaction Latency p50 / p99 / p999 (ms)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(upi_txn_latency_seconds_bucket[1m])) by (le, ingress_dc, owner_dc)) * 1000",
+          "legendFormat": "p50 {{ingress_dc}}->{{owner_dc}}"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(upi_txn_latency_seconds_bucket[1m])) by (le, ingress_dc, owner_dc)) * 1000",
+          "legendFormat": "p99 {{ingress_dc}}->{{owner_dc}}"
+        },
+        {
+          "expr": "histogram_quantile(0.999, sum(rate(upi_txn_latency_seconds_bucket[1m])) by (le, ingress_dc, owner_dc)) * 1000",
+          "legendFormat": "p999 {{ingress_dc}}->{{owner_dc}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Stage Latency p99 (ms)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(upi_stage_latency_seconds_bucket[1m])) by (le, stage)) * 1000",
+          "legendFormat": "{{stage}} p99"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Lua Script Outcomes & KeyDB WAIT Acks",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(upi_keydb_script_total[1m])) by (script, result)",
+          "legendFormat": "{{script}}:{{result}}"
+        },
+        {
+          "expr": "rate(upi_wait_acks_sum[1m]) / rate(upi_wait_acks_count[1m])",
+          "legendFormat": "avg WAIT acks"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Client Loadgen TPS & Drops",
+      "gridPos": { "x": 0, "y": 16, "w": 24, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum(rate(loadgen_requests_total[30s])) by (status, code)",
+          "legendFormat": "client {{status}}/{{code}}"
+        },
+        {
+          "expr": "sum(rate(loadgen_dropped_total[30s])) by (reason)",
+          "legendFormat": "dropped {{reason}}"
+        }
+      ]
+    }
+  ]
+}

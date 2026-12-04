@@ -1,0 +1,48 @@
+# App upi-poc-sim: đóng gói source trên máy điều khiển, build image trên từng VM app, chạy bằng Docker Compose.
+upi_src_dir: "{{ playbook_dir }}/../upi-poc-sim"
+upi_pkg_local: "{{ playbook_dir }}/.build/upi-src.tar.gz"
+upi_dir: /opt/poc/app
+upi_runs_dir: /var/lib/poc/runs
+upi_image: upi-poc/app
+upi_uid: 10001                    # USER trong image
+upi_binaries: [pu-service, bank-sim, lag-probe, loadgen-agent, urcs-sim, ctl]
+
+# Chạy go vet + go test -short trong lúc build (trên VM app đầu tiên) trước khi build image
+upi_run_tests: true
+
+# single-writer khớp Envoy route về home DC; multi-writer khi envoy_routing_mode=local
+upi_mode: "{{ 'single-writer' if envoy_routing_mode == 'home' else 'multi-writer' }}"
+upi_auto_takeover: false
+upi_cassandra_write_cl: LOCAL_QUORUM
+upi_cassandra_read_cl: LOCAL_QUORUM
+upi_zk_session_timeout_ms: 10000
+upi_lease_grace_ms: 10000
+upi_safety_margin_minor: 500000000
+upi_otel_endpoint: ""             # chưa có Tempo; để trống thì không export trace
+upi_otel_sampler: 0.1
+
+# Biến môi trường thêm cho PU (ví dụ PAY_SYNC_TIMEOUT_MS), ghi đè mặc định
+upi_pu_env_extra: {}
+
+upi_gomemlimit:
+  pu: 2GiB
+  bank_sim: 512MiB
+  lag_probe: 256MiB
+  loadgen: 1GiB
+  urcs: 512MiB
+
+# ctl init (ZooKeeper owner, epoch/cap KeyDB) chỉ chạy một lần: chạy lại sẽ ghi đè cap sau takeover.
+upi_force_init: false
+
+# Hành vi bank-sim (Spec: độ trễ log-normal 30/120 ms, từ chối 2 %, timeout 0,5 %, lỗi 0,2 %).
+# Áp cho mọi ngân hàng mỗi lần deploy (bank-sim quên cấu hình khi khởi động lại). Ghi đè từng khóa, ví dụ
+# lượt đo hiệu năng nền không chèn lỗi:
+#   -e '{"upi_bank_behavior": {"declineRate": 0, "timeoutRate": 0, "errorRate": 0}}'
+upi_bank_behavior_defaults:
+  latencyP50Ms: 30
+  latencyP99Ms: 120
+  declineRate: 0.02
+  timeoutRate: 0.005
+  errorRate: 0.002
+  timeoutSleepMs: 4500
+upi_bank_behavior: {}

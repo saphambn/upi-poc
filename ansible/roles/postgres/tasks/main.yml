@@ -1,0 +1,44 @@
+- name: PostgreSQL directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ postgres_dir }}", owner: root, mode: "0755" }
+    - { path: "{{ postgres_data_dir }}", owner: "{{ postgres_uid }}", mode: "0700" }
+
+- name: PostgreSQL env (mật khẩu superuser, chỉ root đọc)
+  ansible.builtin.template:
+    src: postgres.env.j2
+    dest: "{{ postgres_dir }}/postgres.env"
+    mode: "0600"
+  no_log: true
+
+- name: PostgreSQL compose
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ postgres_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Start PostgreSQL
+  community.docker.docker_compose_v2:
+    project_src: "{{ postgres_dir }}"
+    pull: missing
+    wait: true
+    wait_timeout: 120
+
+# SQL đi qua stdin, không nằm trên dòng lệnh (ps) và không ghi ra đĩa
+- name: Roles and databases
+  ansible.builtin.command: docker exec -i postgres psql -U postgres -v ON_ERROR_STOP=1
+  args:
+    stdin: "{{ lookup('ansible.builtin.template', 'init.sql.j2') }}"
+  register: pg_init
+  changed_when: "'CREATE' in pg_init.stdout"
+  no_log: true
+
+- name: Databases present
+  ansible.builtin.command: docker exec postgres psql -U postgres -tAc "SELECT datname FROM pg_database ORDER BY 1"
+  register: pg_dbs
+  changed_when: false
+  failed_when: postgres_databases | map(attribute='name') | difference(pg_dbs.stdout_lines) | length > 0

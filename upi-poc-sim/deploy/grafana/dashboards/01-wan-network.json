@@ -1,0 +1,33 @@
+{
+  "title": "01 - WAN & Network Latency",
+  "uid": "upi-wan-network",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "KeyDB Round-Trip Probe Lag p99 (ms)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(keydb_repl_lag_ms_bucket{method=\"rtt\"}[1m])) by (le, src, dst))",
+          "legendFormat": "{{src}} -> {{dst}} p99"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Cross-DC Forward Stage p99 (ms)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(upi_stage_latency_seconds_bucket{stage=\"forward\"}[1m])) by (le)) * 1000",
+          "legendFormat": "forward p99 ms"
+        }
+      ]
+    }
+  ]
+}

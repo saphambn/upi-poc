@@ -1,0 +1,8 @@
+mon_dir: /opt/poc/monitoring
+mon_central_host: app-sg
+prometheus_data_dir: /var/lib/poc/prometheus
+prometheus_retention: 30d
+grafana_data_dir: /var/lib/poc/grafana
+# Dashboard JSON (sinh bằng grafana-dashboards/generate.py), nạp bằng file provisioning vào thư mục "UPI PoC"
+grafana_dashboards_src: "{{ playbook_dir }}/../grafana-dashboards"
+grafana_dashboards_folder: UPI PoC

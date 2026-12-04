@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+# {{ inventory_hostname }} (site {{ site }}) -> site {{ remote }}
+[Interface]
+ListenPort = {{ wg_port_base + site_index[remote] }}
+MTU = {{ wg_mtu }}
+# Không gắn Address: IP overlay nằm trên {{ overlay_dummy_if }}; route tự khai báo để cố định src.
+Table = off
+PreUp = /usr/local/sbin/poc-overlay up
+PostUp = wg set %i private-key {{ wg_key_dir }}/private.key
+PostUp = ip route replace {{ overlay_cidr[remote] }} dev %i src {{ overlay_ip }}
+
+{% for h in groups['sjc_poc'] if hostvars[h].site == remote %}
+[Peer]
+# {{ h }}
+PublicKey = {{ hostvars[h].wg_public_key }}
+AllowedIPs = {{ hostvars[h].overlay_ip }}/32
+Endpoint = {{ hostvars[h].underlay_ip }}:{{ wg_port_base + site_index[site] }}
+PersistentKeepalive = 25
+
+{% endfor %}

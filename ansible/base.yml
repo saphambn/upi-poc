@@ -1,0 +1,3 @@
+- name: Base OS, Docker, data volumes
+  hosts: sjc_poc
+  roles: [base]

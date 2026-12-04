@@ -1,0 +1,15 @@
+-- {{ ansible_managed }}  (schema theo tab Spec)
+CREATE KEYSPACE IF NOT EXISTS upi_poc
+  WITH replication = {'class': 'NetworkTopologyStrategy'{% for s in sites %}, 'dc_{{ s }}': 1{% endfor %}};
+
+CREATE TABLE IF NOT EXISTS upi_poc.completed_txn (
+  txn_id text PRIMARY KEY,
+  remitter_bank text, beneficiary_bank text, amount_minor bigint,
+  status text, owner_dc text, ingress_dc text, epoch int, seq bigint,
+  created_at timestamp, completed_at timestamp, run_id text
+) WITH compaction = {'class': 'TimeWindowCompactionStrategy'} AND default_time_to_live = 604800;
+
+CREATE TABLE IF NOT EXISTS upi_poc.device_fingerprint (
+  device_id text PRIMARY KEY,
+  last_seen timestamp, last_dc text, last_txn_id text
+);

@@ -1,0 +1,18 @@
+- name: ZooKeeper directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "1000"
+    mode: "0755"
+  loop: ["{{ zk_dir }}", "{{ zk_data_dir }}/data", "{{ zk_data_dir }}/datalog"]
+
+- name: ZooKeeper compose
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ zk_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Start ZooKeeper
+  community.docker.docker_compose_v2:
+    project_src: "{{ zk_dir }}"
+    pull: missing

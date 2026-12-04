@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+services:
+  zookeeper:
+    image: {{ images.zookeeper }}
+    container_name: zookeeper
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      ZOO_MY_ID: "{{ site_index[site] }}"
+      ZOO_SERVERS: >-
+        {% for h in groups['data'] %}server.{{ site_index[hostvars[h].site] }}={{ hostvars[h].overlay_ip }}:{{ ports.zk_peer }}:{{ ports.zk_election }};{{ ports.zk_client }} {% endfor %}
+
+      ZOO_TICK_TIME: "{{ zk_tick_time }}"
+      ZOO_INIT_LIMIT: "{{ zk_init_limit }}"
+      ZOO_SYNC_LIMIT: "{{ zk_sync_limit }}"
+      ZOO_STANDALONE_ENABLED: "false"
+      ZOO_ADMINSERVER_ENABLED: "false"
+      ZOO_4LW_COMMANDS_WHITELIST: "srvr,mntr,ruok,stat"
+      ZOO_CFG_EXTRA: "quorumListenOnAllIPs=true metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider metricsProvider.httpPort={{ ports.zk_metrics }}"
+      JVMFLAGS: "-Xms{{ zk_heap }} -Xmx{{ zk_heap }}"
+    volumes:
+      - {{ zk_data_dir }}/data:/data
+      - {{ zk_data_dir }}/datalog:/datalog
+    cpu_shares: 1024
+    mem_limit: 2g
